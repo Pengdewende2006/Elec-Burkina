@@ -20,6 +20,12 @@ import {
   getDoc
 } from "firebase/firestore";
 import { initPush, notifyUser } from "./push";
+import {
+  checkForUpdate,
+  fetchLatestRelease,
+  publishVersion,
+  openUpdate
+} from "./update";
 
 const COLORS = {
   bg: "#0a0f1e",
@@ -57,6 +63,10 @@ export default function App() {
   const [lightbox, setLightbox] = useState(null);
   const [loading, setLoading] = useState(true);
   const [commentInputs, setCommentInputs] = useState({});
+  const [updateInfo, setUpdateInfo] = useState(null);
+  const [updateHidden, setUpdateHidden] = useState(false);
+  const [ghRelease, setGhRelease] = useState(null);
+  const [publishing, setPublishing] = useState(false);
   const fileRef = useRef();
   const showNotifRef = useRef(null);
 
@@ -130,6 +140,10 @@ export default function App() {
       ({ title, body }) => showNotifRef.current(`${title} — ${body}`)
     );
   }, [user]);
+
+  useEffect(() => {
+    checkForUpdate().then(setUpdateInfo).catch(() => {});
+  }, []);
 
   useEffect(() => {
     const unsub = onSnapshot(collection(db, "users"), (snap) => {
@@ -208,6 +222,38 @@ export default function App() {
     showNotif("Électricien approuvé !");
   };
 
+  const downloadUpdate = async () => {
+    if (!updateInfo?.apkUrl) return;
+    try {
+      await openUpdate(updateInfo.apkUrl);
+    } catch (e) {
+      showNotif("Téléchargement impossible", "error");
+    }
+  };
+
+  const checkRelease = async () => {
+    try {
+      const rel = await fetchLatestRelease();
+      setGhRelease(rel);
+      showNotif(`Release ${rel.latestVersionName} trouvée`);
+    } catch (e) {
+      showNotif("Lecture de GitHub impossible", "error");
+    }
+  };
+
+  const publishRelease = async () => {
+    if (!ghRelease) return;
+    setPublishing(true);
+    try {
+      await publishVersion(ghRelease);
+      showNotif("Mise à jour publiée !");
+    } catch (e) {
+      showNotif("Publication impossible", "error");
+    } finally {
+      setPublishing(false);
+    }
+  };
+
   const submitPost = async () => {
     if (!newPost.trim() && postImages.length === 0) return;
     await addDoc(collection(db, "posts"), {
@@ -279,6 +325,14 @@ export default function App() {
     tab: (a) => ({ flex: 1, padding: "12px 0", background: a ? COLORS.accent : "transparent", color: a ? "#0a0f1e" : COLORS.muted, border: "none", fontFamily: FONT, fontWeight: 700, fontSize: 12, cursor: "pointer" }),
   };
 
+  const updateModal = updateInfo && !updateHidden ? (
+    <UpdateModal
+      info={updateInfo}
+      onDownload={downloadUpdate}
+      onLater={() => setUpdateHidden(true)}
+    />
+  ) : null;
+
   if (loading) return (
     <div style={{ ...S.app, display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
       <style>{`@import url('https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800;900&display=swap');`}</style>
@@ -297,7 +351,10 @@ export default function App() {
   );
 
   if (!user || !profile) return (
-    <LoginPage S={S} loginData={loginData} setLoginData={setLoginData} registerData={registerData} setRegisterData={setRegisterData} handleLogin={handleLogin} handleGoogle={handleGoogle} handleRegister={handleRegister} notification={notification} />
+    <>
+      <LoginPage S={S} loginData={loginData} setLoginData={setLoginData} registerData={registerData} setRegisterData={setRegisterData} handleLogin={handleLogin} handleGoogle={handleGoogle} handleRegister={handleRegister} notification={notification} />
+      {updateModal}
+    </>
   );
 
   if (!profile.approved) return (
@@ -309,6 +366,7 @@ export default function App() {
         <p style={{ color: COLORS.muted }}>Ton compte est en attente de validation.</p>
         <button style={{ ...S.btnOutline, marginTop: 16 }} onClick={() => signOut(auth)}>Se déconnecter</button>
       </div>
+      {updateModal}
     </div>
   );
 
@@ -319,6 +377,7 @@ export default function App() {
     <div style={{ ...S.app, display: "flex", flexDirection: "column", minHeight: "100vh" }}>
       <style>{`@import url('https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800;900&display=swap');`}</style>
       {notification && <Notif n={notification} />}
+      {updateModal}
 
       <div style={{ background: COLORS.card, borderBottom: `1px solid ${COLORS.cardBorder}`, padding: "14px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", position: "sticky", top: 0, zIndex: 10 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -482,6 +541,27 @@ export default function App() {
                 <div style={{ fontSize: 11, color: COLORS.muted }}>Publications</div>
               </div>
             </div>
+            <div style={S.card}>
+              <div style={{ fontWeight: 800, marginBottom: 6 }}>📦 Mise à jour de l'app</div>
+              <div style={{ fontSize: 12, color: COLORS.muted, lineHeight: 1.5, marginBottom: 10 }}>
+                Publie la dernière version construite par GitHub Actions. Les téléphones verront une proposition de mise à jour.
+              </div>
+              {ghRelease ? (
+                <>
+                  <div style={{ fontSize: 13, marginBottom: 10 }}>
+                    Version <strong style={{ color: COLORS.accent }}>{ghRelease.latestVersionName}</strong> prête
+                  </div>
+                  <button style={{ ...S.btn, width: "100%", background: COLORS.green }} onClick={publishRelease} disabled={publishing}>
+                    {publishing ? "Publication..." : "Publier cette version"}
+                  </button>
+                </>
+              ) : (
+                <button style={{ ...S.btnOutline, width: "100%" }} onClick={checkRelease}>
+                  Vérifier la dernière release GitHub
+                </button>
+              )}
+            </div>
+
             <h4 style={{ color: COLORS.muted, fontSize: 12, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 10px" }}>En attente</h4>
             {pendingUsers.length === 0 && <p style={{ color: COLORS.muted, fontSize: 13 }}>Aucune demande. ✅</p>}
             {pendingUsers.map(u => (
@@ -560,4 +640,31 @@ function Notif({ n }) {
       {n.msg}
     </div>
   );
-              }
+}
+
+function UpdateModal({ info, onDownload, onLater }) {
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "#000000cc", zIndex: 500, display: "flex", alignItems: "center", justifyContent: "center", padding: 24 }}>
+      <div style={{ background: "#111827", border: "1px solid #1e2d45", borderRadius: 18, padding: 24, maxWidth: 360, width: "100%", fontFamily: "'Sora', sans-serif", color: "#f1f5f9", boxShadow: "0 10px 40px rgba(0,0,0,0.6)" }}>
+        <div style={{ fontSize: 38, textAlign: "center" }}>⬆️</div>
+        <h3 style={{ textAlign: "center", margin: "8px 0 4px", color: "#f59e0b", fontSize: 20 }}>Nouvelle version</h3>
+        <p style={{ textAlign: "center", color: "#94a3b8", fontSize: 13, margin: "0 0 14px" }}>
+          ElecBurkina {info.latestVersionName} est disponible.
+        </p>
+        {info.notes && (
+          <p style={{ background: "#1e2d4560", borderRadius: 10, padding: "10px 12px", fontSize: 12, color: "#cbd5e1", lineHeight: 1.5, margin: "0 0 14px", whiteSpace: "pre-wrap" }}>
+            {info.notes}
+          </p>
+        )}
+        <button style={{ width: "100%", background: "#f59e0b", color: "#0a0f1e", border: "none", borderRadius: 10, padding: "12px 20px", fontFamily: "'Sora', sans-serif", fontWeight: 800, fontSize: 14, cursor: "pointer" }} onClick={onDownload}>
+          Télécharger la mise à jour
+        </button>
+        {!info.mandatory && (
+          <button style={{ width: "100%", background: "transparent", color: "#94a3b8", border: "none", padding: "12px 20px", fontFamily: "'Sora', sans-serif", fontWeight: 600, fontSize: 13, cursor: "pointer" }} onClick={onLater}>
+            Plus tard
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
