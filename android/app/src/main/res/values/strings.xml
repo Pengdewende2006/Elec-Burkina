@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">ElecBurkina</string>
+    <string name="title_activity_main">ElecBurkina</string>
+    <string name="package_name">com.elecburkina.app</string>
+    <string name="custom_url_scheme">com.elecburkina.app</string>
+</resources>

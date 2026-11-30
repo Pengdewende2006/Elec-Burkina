@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "587732091655",
+    "project_id": "elec-burkina",
+    "storage_bucket": "elec-burkina.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:587732091655:android:f418f46a8fffe273d13ba2",
+        "android_client_info": {
+          "package_name": "com.elecburkina.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "587732091655-sbt0nvovvk46akqr986d5ihkuu6kl4gn.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDqRgBO8u6Kq5r7EPUAIqfxH7Cy2lqP7Uc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "587732091655-sbt0nvovvk46akqr986d5ihkuu6kl4gn.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

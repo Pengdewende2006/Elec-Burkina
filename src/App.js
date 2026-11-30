@@ -19,6 +19,7 @@ import {
   setDoc,
   getDoc
 } from "firebase/firestore";
+import { initPush, notifyUser } from "./push";
 
 const COLORS = {
   bg: "#0a0f1e",
@@ -57,11 +58,13 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [commentInputs, setCommentInputs] = useState({});
   const fileRef = useRef();
+  const showNotifRef = useRef(null);
 
   const showNotif = (msg, type = "success") => {
     setNotification({ msg, type });
     setTimeout(() => setNotification(null), 3000);
   };
+  showNotifRef.current = showNotif;
 
   const uploadImage = async (file) => {
     const formData = new FormData();
@@ -113,6 +116,20 @@ export default function App() {
     });
     return () => unsub();
   }, []);
+
+  // Notifications push : enregistre l'appareil une fois l'utilisateur connecté.
+  // Placé avant le contrôle `approved` pour que les comptes en attente
+  // reçoivent aussi leur notification de validation.
+  useEffect(() => {
+    if (!user) return;
+    initPush(
+      user.uid,
+      (data) => {
+        if (data && data.route === "messages") setActiveTab("messages");
+      },
+      ({ title, body }) => showNotifRef.current(`${title} — ${body}`)
+    );
+  }, [user]);
 
   useEffect(() => {
     const unsub = onSnapshot(collection(db, "users"), (snap) => {
@@ -226,12 +243,20 @@ export default function App() {
   const sendMessage = async () => {
     if (!newMsg.trim()) return;
     const key = [user.uid, chatWith.id].sort().join("_");
+    const text = newMsg;
     await addDoc(collection(db, "messages", key, "chats"), {
       from: user.uid,
-      text: newMsg,
+      text,
       createdAt: serverTimestamp()
     });
     setNewMsg("");
+    // Notification push au destinataire (asynchrone, ne bloque pas l'envoi)
+    notifyUser({
+      toUid: chatWith.id,
+      title: profile.name || "Nouveau message",
+      body: text,
+      data: { fromUid: user.uid },
+    });
   };
 
   const openChat = (u) => {
