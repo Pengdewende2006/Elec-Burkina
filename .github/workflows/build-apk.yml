@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+      - capacitor-android
+  workflow_dispatch:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -11,54 +13,44 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '18'
+          node-version: '22'
+          cache: 'npm'
 
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
           distribution: 'temurin'
+          java-version: '21'
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
       - name: Install dependencies
-        run: npm install
-
-      - name: Install Capacitor packages
-        run: npm install @capacitor/core@4 @capacitor/cli@4 @capacitor/android@4 @capacitor/push-notifications@4
+        run: npm ci
 
       - name: Build React app
         run: npm run build
 
-      - name: Install Capacitor 4
-        run: |
-          npm install @capacitor/core@4 @capacitor/cli@4 @capacitor/android@4 @capacitor/push-notifications@4
-      - name: Init Capacitor
-        run: |
-          rm -rf android
-          npx cap init ElecBurkina com.elecburkina.app --web-dir=build
-
-      - name: Add Android
-        run: npx cap add android
-
-      - name: Sync
+      - name: Sync Capacitor
         run: npx cap sync android
 
-      - name: Build APK
+      - name: Build debug APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: ElecBurkina-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
