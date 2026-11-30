@@ -247,6 +247,14 @@ export default function App() {
     try {
       await publishVersion(ghRelease);
       showNotif("Mise à jour publiée !");
+
+      // Le téléphone de l'admin est lui aussi concerné : on réévalue
+      // immédiatement pour afficher la fenêtre de mise à jour.
+      const next = await checkForUpdate();
+      if (next) {
+        setUpdateHidden(false);
+        setUpdateInfo(next);
+      }
     } catch (e) {
       showNotif("Publication impossible", "error");
     } finally {
