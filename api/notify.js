@@ -113,10 +113,6 @@ module.exports = async function handler(req, res) {
           "FIREBASE_SERVICE_ACCOUNT n'est pas un JSON valide (guillemets ou retours à la ligne).",
       });
     }
-    return res.status(500).json({
-      error: "Envoi impossible",
-      // Diagnostic temporaire : à retirer une fois la configuration validée
-      detail: String((e && e.message) || e).slice(0, 300),
-    });
+    return res.status(500).json({ error: "Envoi impossible" });
   }
 };
