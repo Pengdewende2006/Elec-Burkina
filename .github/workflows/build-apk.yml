@@ -72,4 +72,4 @@ jobs:
           gh release create "v1.0.${{ github.run_number }}" \
             android/app/build/outputs/apk/release/app-release.apk \
             --title "ElecBurkina 1.0.${{ github.run_number }}" \
-            --notes "Build automatique — commit ${{ github.sha }}"
+            --notes "Build automatique - commit ${{ github.sha }}"
