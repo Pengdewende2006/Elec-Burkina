@@ -1,16 +1,20 @@
 // api/notify.js — envoi de notifications push (Vercel Serverless Function)
-// Variables d'environnement Vercel requises :
+// Variable d'environnement Vercel requise :
 //   FIREBASE_SERVICE_ACCOUNT = contenu JSON complet de la clé de compte de service
 
-const admin = require("firebase-admin");
+const { initializeApp, getApps, cert } = require("firebase-admin/app");
+const { getFirestore, FieldValue } = require("firebase-admin/firestore");
+const { getMessaging } = require("firebase-admin/messaging");
+const { getAuth } = require("firebase-admin/auth");
 
 function getApp() {
-  if (admin.apps.length) return admin.app();
+  const apps = getApps();
+  if (apps.length) return apps[0];
+
   const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
   if (!raw) throw new Error("FIREBASE_SERVICE_ACCOUNT manquant");
-  return admin.initializeApp({
-    credential: admin.credential.cert(JSON.parse(raw)),
-  });
+
+  return initializeApp({ credential: cert(JSON.parse(raw)) });
 }
 
 // Les deux uid triés forment la clé de conversation utilisée par l'app
@@ -25,13 +29,13 @@ module.exports = async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Méthode non autorisée" });
 
   try {
-    getApp();
-    const db = admin.firestore();
+    const app = getApp();
+    const db = getFirestore(app);
 
     const idToken = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
     if (!idToken) return res.status(401).json({ error: "Token manquant" });
 
-    const decoded = await admin.auth().verifyIdToken(idToken);
+    const decoded = await getAuth(app).verifyIdToken(idToken);
     const callerUid = decoded.uid;
 
     const { toUid, title, body, data = {} } = req.body || {};
@@ -60,7 +64,7 @@ module.exports = async function handler(req, res) {
       if (v !== undefined && v !== null) payloadData[k] = String(v);
     });
 
-    const result = await admin.messaging().sendEachForMulticast({
+    const result = await getMessaging(app).sendEachForMulticast({
       tokens,
       notification: {
         title: String(title).slice(0, 120),
@@ -89,9 +93,7 @@ module.exports = async function handler(req, res) {
       }
     });
     if (stale.length) {
-      await userRef.update({
-        fcmTokens: admin.firestore.FieldValue.arrayRemove(...stale),
-      });
+      await userRef.update({ fcmTokens: FieldValue.arrayRemove(...stale) });
     }
 
     return res.json({
