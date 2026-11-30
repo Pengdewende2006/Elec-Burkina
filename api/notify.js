@@ -101,6 +101,22 @@ module.exports = async function handler(req, res) {
     });
   } catch (e) {
     console.error("notify error:", e);
+
+    // Messages de diagnostic (aucune donnée sensible n'est renvoyée)
+    if (!process.env.FIREBASE_SERVICE_ACCOUNT) {
+      return res.status(500).json({
+        error: "Configuration manquante",
+        detail:
+          "La variable FIREBASE_SERVICE_ACCOUNT n'est pas définie sur ce déploiement.",
+      });
+    }
+    if (e instanceof SyntaxError) {
+      return res.status(500).json({
+        error: "Configuration invalide",
+        detail:
+          "FIREBASE_SERVICE_ACCOUNT n'est pas un JSON valide (guillemets ou retours à la ligne).",
+      });
+    }
     return res.status(500).json({ error: "Envoi impossible" });
   }
 };
