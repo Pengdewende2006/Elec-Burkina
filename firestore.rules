@@ -27,12 +27,10 @@ service cloud.firestore {
 
     // ---------------------------------------------------------------
     // Profils
-    // Lecture publique temporaire pour rester compatible avec les
-    // versions déjà installées. À passer en `signedIn()` après diffusion
-    // de la version qui attend la connexion avant de charger les profils.
+    // Lecture réservée aux membres connectés.
     // ---------------------------------------------------------------
     match /users/{uid} {
-      allow read: if true;
+      allow read: if signedIn();
 
       allow create: if isSelf(uid)
         && request.resource.data.email == request.auth.token.email
@@ -58,10 +56,10 @@ service cloud.firestore {
 
     // ---------------------------------------------------------------
     // Publications et missions
-    // Lecture publique temporaire (même raison que les profils).
+    // Lecture réservée aux membres connectés.
     // ---------------------------------------------------------------
     match /posts/{postId} {
-      allow read: if true;
+      allow read: if signedIn();
 
       allow create: if signedIn()
         && request.resource.data.userId == request.auth.uid
