@@ -1,0 +1,106 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && request.auth.token.email == 'emailnabonswendepourde@gmail.com';
+    }
+
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    // ---------------------------------------------------------------
+    // Configuration de l'application (version publiée)
+    // Lecture publique : la vérification de mise à jour se fait avant
+    // la connexion. Écriture réservée à l'administrateur.
+    // ---------------------------------------------------------------
+    match /appConfig/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // ---------------------------------------------------------------
+    // Profils
+    // Lecture publique temporaire pour rester compatible avec les
+    // versions déjà installées. À passer en `signedIn()` après diffusion
+    // de la version qui attend la connexion avant de charger les profils.
+    // ---------------------------------------------------------------
+    match /users/{uid} {
+      allow read: if true;
+
+      allow create: if isSelf(uid)
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.approved == (request.auth.token.email == 'emailnabonswendepourde@gmail.com')
+        && request.resource.data.role == (request.auth.token.email == 'emailnabonswendepourde@gmail.com' ? 'admin' : 'electricien')
+        && request.resource.data.createdAt == request.time;
+
+      // Un utilisateur peut modifier son profil (nom, ville, bio, tokens...)
+      // mais jamais son statut d'approbation, son rôle, son email ni sa date.
+      // L'administrateur peut approuver et changer les rôles.
+      allow update: if (
+        isSelf(uid)
+        && !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(['approved', 'role', 'email', 'createdAt'])
+      ) || (
+        isAdmin()
+        && !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(['email', 'createdAt'])
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // ---------------------------------------------------------------
+    // Publications et missions
+    // Lecture publique temporaire (même raison que les profils).
+    // ---------------------------------------------------------------
+    match /posts/{postId} {
+      allow read: if true;
+
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.content is string
+        && request.resource.data.content.size() <= 20000
+        && request.resource.data.images is list
+        && request.resource.data.images.size() <= 4
+        && request.resource.data.likes == []
+        && request.resource.data.comments == []
+        && request.resource.data.type in ['post', 'mission']
+        && request.resource.data.createdAt == request.time;
+
+      // Seuls les likes et les commentaires peuvent évoluer.
+      allow update: if signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['likes', 'comments']);
+
+      allow delete: if signedIn()
+        && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
+    // ---------------------------------------------------------------
+    // Messages privés
+    // Seuls les deux participants de la conversation peuvent lire/écrire.
+    // La clé est `uidA_uidB` (uid triés).
+    // ---------------------------------------------------------------
+    match /messages/{conversationId}/chats/{messageId} {
+      allow read: if signedIn()
+        && request.auth.uid in conversationId.split('_');
+
+      allow create: if signedIn()
+        && request.auth.uid in conversationId.split('_')
+        && request.resource.data.from == request.auth.uid
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 5000
+        && request.resource.data.createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+  }
+}

@@ -1,6 +1,6 @@
 import { Capacitor } from "@capacitor/core";
 import { PushNotifications } from "@capacitor/push-notifications";
-import { doc, setDoc, arrayUnion } from "firebase/firestore";
+import { doc, setDoc, getDoc, arrayUnion } from "firebase/firestore";
 import { auth, db } from "./firebase";
 
 // Domaine de production : nécessaire car dans l'APK l'app tourne en local
@@ -45,8 +45,16 @@ export async function initPush(userId, onOpen, onForeground) {
 
     await PushNotifications.addListener("registration", async ({ value }) => {
       try {
+        const userRef = doc(db, "users", userId);
+        // Le profil peut ne pas encore exister juste après une inscription :
+        // les règles Firestore n'autorisent la création que par le formulaire.
+        const snap = await getDoc(userRef);
+        if (!snap.exists()) {
+          console.log("Profil absent : token enregistré au prochain lancement");
+          return;
+        }
         await setDoc(
-          doc(db, "users", userId),
+          userRef,
           { fcmTokens: arrayUnion(value) },
           { merge: true }
         );

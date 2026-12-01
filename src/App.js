@@ -146,19 +146,31 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const unsub = onSnapshot(collection(db, "users"), (snap) => {
-      setUsers(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    });
+    if (!user) {
+      setUsers([]);
+      return;
+    }
+    const unsub = onSnapshot(
+      collection(db, "users"),
+      (snap) => setUsers(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
+      (e) => console.log("users:", e.code)
+    );
     return () => unsub();
-  }, []);
+  }, [user]);
 
   useEffect(() => {
+    if (!user) {
+      setPosts([]);
+      return;
+    }
     const q = query(collection(db, "posts"), orderBy("createdAt", "desc"));
-    const unsub = onSnapshot(q, (snap) => {
-      setPosts(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    });
+    const unsub = onSnapshot(
+      q,
+      (snap) => setPosts(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
+      (e) => console.log("posts:", e.code)
+    );
     return () => unsub();
-  }, []);
+  }, [user]);
 
   const handleLogin = async () => {
     try {
