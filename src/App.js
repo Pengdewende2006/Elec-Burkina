@@ -18,6 +18,35 @@ import {
   setDoc,
   getDoc
 } from "firebase/firestore";
+import {
+  Home,
+  Users,
+  MessageCircle,
+  ShieldCheck,
+  Heart,
+  MessageSquare,
+  Send,
+  ArrowLeft,
+  X,
+  Camera,
+  Megaphone,
+  MapPin,
+  Search,
+  Clock,
+  LogOut,
+  Mail,
+  Lock,
+  User,
+  Briefcase,
+  ChevronRight,
+  Download,
+  RefreshCw,
+  Loader2,
+  CheckCircle2,
+  Sparkles,
+  ImageIcon,
+  Zap
+} from "lucide-react";
 import { initPush, notifyUser } from "./push";
 import {
   checkForUpdate,
@@ -25,22 +54,39 @@ import {
   publishVersion,
   openUpdate
 } from "./update";
+import {
+  C,
+  T,
+  R,
+  SHADOW,
+  S as LAYOUT,
+  timeAgo
+} from "./theme";
+import {
+  Logo,
+  Wordmark,
+  GoogleMark,
+  Avatar,
+  Button,
+  IconButton,
+  Field,
+  TextArea,
+  Card,
+  Badge,
+  SectionTitle,
+  EmptyState,
+  Divider,
+  Toast,
+  Sheet
+} from "./ui";
 
-const COLORS = {
-  bg: "#0a0f1e",
-  card: "#111827",
-  cardBorder: "#1e2d45",
-  accent: "#f59e0b",
-  text: "#f1f5f9",
-  muted: "#94a3b8",
-  green: "#22c55e",
-  blue: "#3b82f6",
-  red: "#ef4444",
-};
-const FONT = "'Sora', sans-serif";
 const ADMIN_EMAIL = "emailnabonswendepourde@gmail.com";
 const CLOUDINARY_CLOUD = "doqq7quf4";
 const CLOUDINARY_UPLOAD_PRESET = "elec_burkina";
+
+/* ================================================================== */
+/* Application                                                         */
+/* ================================================================== */
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -66,8 +112,11 @@ export default function App() {
   const [updateHidden, setUpdateHidden] = useState(false);
   const [ghRelease, setGhRelease] = useState(null);
   const [publishing, setPublishing] = useState(false);
+  const [search, setSearch] = useState("");
+  const [posting, setPosting] = useState(false);
   const fileRef = useRef();
   const showNotifRef = useRef(null);
+  const chatEndRef = useRef(null);
 
   const showNotif = (msg, type = "success") => {
     setNotification({ msg, type });
@@ -89,7 +138,8 @@ export default function App() {
   };
 
   const handleImageUpload = async (e) => {
-    const files = Array.from(e.target.files);
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
     if (postImages.length + files.length > 4) {
       showNotif("Maximum 4 photos", "error");
       return;
@@ -100,6 +150,7 @@ export default function App() {
       setPostImages(prev => [...prev, url]);
     }
     setUploading(false);
+    if (fileRef.current) fileRef.current.value = "";
   };
 
   useEffect(() => {
@@ -126,9 +177,6 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Notifications push : enregistre l'appareil une fois l'utilisateur connecté.
-  // Placé avant le contrôle `approved` pour que les comptes en attente
-  // reçoivent aussi leur notification de validation.
   useEffect(() => {
     if (!user) return;
     initPush(
@@ -171,7 +219,17 @@ export default function App() {
     return () => unsub();
   }, [user]);
 
+  useEffect(() => {
+    if (chatEndRef.current) {
+      chatEndRef.current.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }, [messages, chatWith]);
+
   const handleLogin = async () => {
+    if (!loginData.email || !loginData.password) {
+      showNotif("Renseigne ton email et ton mot de passe", "error");
+      return;
+    }
     try {
       await signInWithEmailAndPassword(auth, loginData.email, loginData.password);
     } catch (e) {
@@ -199,7 +257,6 @@ export default function App() {
         });
       }
     } catch (e) {
-      // Annulation par l'utilisateur : pas de message d'erreur.
       if (
         e?.code === "auth/popup-closed-by-user" ||
         e?.code === "auth/cancelled-popup-request" ||
@@ -267,9 +324,6 @@ export default function App() {
     try {
       await publishVersion(ghRelease);
       showNotif("Mise à jour publiée !");
-
-      // Le téléphone de l'admin est lui aussi concerné : on réévalue
-      // immédiatement pour afficher la fenêtre de mise à jour.
       const next = await checkForUpdate();
       if (next) {
         setUpdateHidden(false);
@@ -284,18 +338,25 @@ export default function App() {
 
   const submitPost = async () => {
     if (!newPost.trim() && postImages.length === 0) return;
-    await addDoc(collection(db, "posts"), {
-      userId: user.uid,
-      content: newPost,
-      images: postImages,
-      likes: [],
-      comments: [],
-      type: postType,
-      createdAt: serverTimestamp()
-    });
-    setNewPost("");
-    setPostImages([]);
-    showNotif("Publication ajoutée !");
+    setPosting(true);
+    try {
+      await addDoc(collection(db, "posts"), {
+        userId: user.uid,
+        content: newPost,
+        images: postImages,
+        likes: [],
+        comments: [],
+        type: postType,
+        createdAt: serverTimestamp()
+      });
+      setNewPost("");
+      setPostImages([]);
+      showNotif("Publication ajoutée !");
+    } catch (e) {
+      showNotif("Publication impossible", "error");
+    } finally {
+      setPosting(false);
+    }
   };
 
   const toggleLike = async (postId, likes) => {
@@ -324,7 +385,6 @@ export default function App() {
       createdAt: serverTimestamp()
     });
     setNewMsg("");
-    // Notification push au destinataire (asynchrone, ne bloque pas l'envoi)
     notifyUser({
       toUid: chatWith.id,
       title: profile.name || "Nouveau message",
@@ -335,22 +395,13 @@ export default function App() {
 
   const openChat = (u) => {
     setChatWith(u);
+    setViewProfile(null);
     const key = [user.uid, u.id].sort().join("_");
     const q = query(collection(db, "messages", key, "chats"), orderBy("createdAt", "asc"));
     onSnapshot(q, (snap) => {
       setMessages(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     });
     setActiveTab("messages");
-  };
-
-  const S = {
-    app: { fontFamily: FONT, background: COLORS.bg, minHeight: "100vh", color: COLORS.text, maxWidth: 480, margin: "0 auto" },
-    card: { background: COLORS.card, border: `1px solid ${COLORS.cardBorder}`, borderRadius: 16, padding: 16, marginBottom: 12 },
-    btn: { background: COLORS.accent, color: "#0a0f1e", border: "none", borderRadius: 10, padding: "10px 20px", fontFamily: FONT, fontWeight: 700, fontSize: 14, cursor: "pointer" },
-    btnOutline: { background: "transparent", color: COLORS.accent, border: `1.5px solid ${COLORS.accent}`, borderRadius: 10, padding: "8px 16px", fontFamily: FONT, fontWeight: 600, fontSize: 13, cursor: "pointer" },
-    input: { background: "#1e2d45", border: `1px solid ${COLORS.cardBorder}`, borderRadius: 10, padding: "10px 14px", color: COLORS.text, fontFamily: FONT, fontSize: 14, width: "100%", boxSizing: "border-box", outline: "none" },
-    avatar: (c = COLORS.accent) => ({ width: 42, height: 42, borderRadius: "50%", background: c, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: 15, color: "#0a0f1e", flexShrink: 0 }),
-    tab: (a) => ({ flex: 1, padding: "12px 0", background: a ? COLORS.accent : "transparent", color: a ? "#0a0f1e" : COLORS.muted, border: "none", fontFamily: FONT, fontWeight: 700, fontSize: 12, cursor: "pointer" }),
   };
 
   const updateModal = updateInfo && !updateHidden ? (
@@ -361,336 +412,1598 @@ export default function App() {
     />
   ) : null;
 
-  if (loading) return (
-    <div style={{ ...S.app, display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
-      <style>{`@import url('https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800;900&display=swap');`}</style>
-      <div style={{ textAlign: "center" }}>
-        <div style={{ fontSize: 48 }}>⚡</div>
-        <p style={{ color: COLORS.accent, fontWeight: 700 }}>Chargement...</p>
+  /* ---------------- états plein écran ---------------- */
+
+  if (loading) {
+    return (
+      <div
+        style={{
+          ...LAYOUT.app,
+          display: "grid",
+          placeItems: "center",
+          minHeight: "100vh",
+        }}
+      >
+        <div style={{ textAlign: "center" }}>
+          <div className="eb-pulse" style={{ display: "inline-block" }}>
+            <Logo size={62} glow />
+          </div>
+          <div
+            style={{
+              ...T.caption,
+              color: C.muted,
+              marginTop: 16,
+              letterSpacing: "0.14em",
+              textTransform: "uppercase",
+            }}
+          >
+            Chargement
+          </div>
+        </div>
       </div>
-    </div>
-  );
+    );
+  }
 
-  if (lightbox) return (
-    <div style={{ position: "fixed", inset: 0, background: "#000000ee", zIndex: 200, display: "flex", alignItems: "center", justifyContent: "center" }} onClick={() => setLightbox(null)}>
-      <img src={lightbox} alt="" style={{ maxWidth: "95vw", maxHeight: "90vh", borderRadius: 12, objectFit: "contain" }} />
-      <div style={{ position: "absolute", top: 20, right: 20, color: "#fff", fontSize: 28, cursor: "pointer" }}>✕</div>
-    </div>
-  );
-
-  if (!user || !profile) return (
-    <>
-      <LoginPage S={S} loginData={loginData} setLoginData={setLoginData} registerData={registerData} setRegisterData={setRegisterData} handleLogin={handleLogin} handleGoogle={handleGoogle} handleRegister={handleRegister} notification={notification} />
-      {updateModal}
-    </>
-  );
-
-  if (!profile.approved) return (
-    <div style={{ ...S.app, display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh", padding: 24 }}>
-      <style>{`@import url('https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800;900&display=swap');`}</style>
-      <div style={{ textAlign: "center" }}>
-        <div style={{ fontSize: 48 }}>⏳</div>
-        <h2 style={{ color: COLORS.accent }}>En attente</h2>
-        <p style={{ color: COLORS.muted }}>Ton compte est en attente de validation.</p>
-        <button style={{ ...S.btnOutline, marginTop: 16 }} onClick={() => signOut(auth)}>Se déconnecter</button>
+  if (lightbox) {
+    return (
+      <div
+        onClick={() => setLightbox(null)}
+        style={{
+          position: "fixed",
+          inset: 0,
+          zIndex: 900,
+          background: "rgba(4,7,13,0.94)",
+          backdropFilter: "blur(8px)",
+          display: "grid",
+          placeItems: "center",
+          padding: 16,
+        }}
+      >
+        <img
+          src={lightbox}
+          alt=""
+          style={{
+            maxWidth: "100%",
+            maxHeight: "88vh",
+            borderRadius: R.md,
+            objectFit: "contain",
+            boxShadow: SHADOW.raised,
+          }}
+        />
+        <div style={{ position: "absolute", top: 16, right: 16 }}>
+          <IconButton
+            label="Fermer"
+            size={44}
+            style={{ background: "rgba(255,255,255,0.1)", color: "#fff" }}
+          >
+            <X size={20} />
+          </IconButton>
+        </div>
       </div>
-      {updateModal}
-    </div>
-  );
+    );
+  }
+
+  if (!user || !profile) {
+    return (
+      <>
+        {notification && <Toast n={notification} />}
+        <AuthScreen
+          loginData={loginData}
+          setLoginData={setLoginData}
+          registerData={registerData}
+          setRegisterData={setRegisterData}
+          handleLogin={handleLogin}
+          handleGoogle={handleGoogle}
+          handleRegister={handleRegister}
+        />
+        {updateModal}
+      </>
+    );
+  }
+
+  if (!profile.approved) {
+    return (
+      <div
+        style={{
+          ...LAYOUT.app,
+          display: "grid",
+          placeItems: "center",
+          minHeight: "100vh",
+          padding: 24,
+        }}
+      >
+        {notification && <Toast n={notification} />}
+        <Card style={{ maxWidth: 380, width: "100%", padding: 28, textAlign: "center" }}>
+          <div
+            style={{
+              width: 60,
+              height: 60,
+              borderRadius: 20,
+              background: C.accentSoft,
+              border: `1px solid ${C.accentBorder}`,
+              display: "grid",
+              placeItems: "center",
+              margin: "0 auto 18px",
+              color: C.accent,
+            }}
+          >
+            <Clock size={26} />
+          </div>
+          <h1 style={{ ...T.h1, margin: "0 0 8px" }}>Compte en attente</h1>
+          <p style={{ ...T.small, color: C.muted, margin: "0 0 22px" }}>
+            Ton profil a bien été créé. Un administrateur doit le valider avant
+            que tu puisses accéder au réseau.
+          </p>
+          <Button variant="secondary" full icon={<LogOut size={16} />} onClick={() => signOut(auth)}>
+            Se déconnecter
+          </Button>
+        </Card>
+        {updateModal}
+      </div>
+    );
+  }
+
+  /* ---------------- données dérivées ---------------- */
 
   const pendingUsers = users.filter(u => !u.approved && u.role !== "admin");
   const approvedUsers = users.filter(u => u.approved && u.id !== user.uid);
+  const members = users.filter(
+    (u) =>
+      u.approved &&
+      (!search.trim() ||
+        [u.name, u.ville, u.specialite]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase()
+          .includes(search.trim().toLowerCase()))
+  );
+
+  const tabs = [
+    { id: "feed", icon: Home, label: "Accueil" },
+    { id: "membres", icon: Users, label: "Membres" },
+    { id: "messages", icon: MessageCircle, label: "Messages" },
+    ...(profile.role === "admin"
+      ? [{ id: "admin", icon: ShieldCheck, label: "Admin" }]
+      : []),
+  ];
 
   return (
-    <div style={{ ...S.app, display: "flex", flexDirection: "column", minHeight: "100vh" }}>
-      <style>{`@import url('https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800;900&display=swap');`}</style>
-      {notification && <Notif n={notification} />}
+    <div style={{ ...LAYOUT.app, display: "flex", justifyContent: "center" }}>
+      {notification && <Toast n={notification} />}
       {updateModal}
 
-      <div style={{ background: COLORS.card, borderBottom: `1px solid ${COLORS.cardBorder}`, padding: "14px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", position: "sticky", top: 0, zIndex: 10 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span style={{ fontSize: 22 }}>⚡</span>
-          <span style={{ fontWeight: 900, fontSize: 20, color: COLORS.accent }}>ElecBurkina</span>
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          {profile.role === "admin" && pendingUsers.length > 0 && (
-            <div style={{ background: COLORS.red, color: "#fff", borderRadius: "50%", width: 20, height: 20, fontSize: 11, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, cursor: "pointer" }} onClick={() => setActiveTab("admin")}>{pendingUsers.length}</div>
+      <div
+        className="eb-shell"
+        style={{
+          ...LAYOUT.column,
+          display: "flex",
+          flexDirection: "column",
+          minHeight: "100vh",
+          background: C.bg,
+        }}
+      >
+        {/* En-tête */}
+        <header
+          style={{
+            position: "sticky",
+            top: 0,
+            zIndex: 30,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            padding: "12px 16px",
+            background: "rgba(7,11,20,0.82)",
+            backdropFilter: "blur(14px)",
+            WebkitBackdropFilter: "blur(14px)",
+            borderBottom: `1px solid ${C.border}`,
+            paddingTop: "max(12px, env(safe-area-inset-top))",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Logo size={34} />
+            <Wordmark />
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            {profile.role === "admin" && pendingUsers.length > 0 && (
+              <button
+                onClick={() => setActiveTab("admin")}
+                className="eb-btn"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  height: 32,
+                  padding: "0 11px",
+                  borderRadius: R.pill,
+                  background: C.dangerSoft,
+                  border: "1px solid rgba(240,82,82,0.35)",
+                  color: C.danger,
+                  ...T.caption,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                <Clock size={13} />
+                {pendingUsers.length}
+              </button>
+            )}
+            <Avatar
+              name={profile.name}
+              size={36}
+              ring
+              onClick={() => setViewProfile(profile)}
+            />
+          </div>
+        </header>
+
+        <main style={{ flex: 1, paddingBottom: 96 }}>
+          {/* ---------------- Fil ---------------- */}
+          {activeTab === "feed" && (
+            <div className="eb-fade" style={{ padding: "14px 14px 0" }}>
+              {/* Composeur */}
+              <Card style={{ padding: 14, marginBottom: 14 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    gap: 4,
+                    background: C.bg,
+                    border: `1px solid ${C.border}`,
+                    borderRadius: R.md,
+                    padding: 4,
+                    marginBottom: 12,
+                  }}
+                >
+                  {[
+                    { id: "post", label: "Publication", icon: Camera },
+                    { id: "mission", label: "Mission", icon: Megaphone },
+                  ].map(({ id, label, icon: Icon }) => {
+                    const active = postType === id;
+                    return (
+                      <button
+                        key={id}
+                        onClick={() => setPostType(id)}
+                        className="eb-btn"
+                        style={{
+                          flex: 1,
+                          height: 36,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          gap: 7,
+                          border: "none",
+                          borderRadius: R.sm,
+                          background: active
+                            ? id === "mission"
+                              ? C.dangerSoft
+                              : C.surfaceAlt
+                            : "transparent",
+                          color: active
+                            ? id === "mission"
+                              ? C.danger
+                              : C.text
+                            : C.muted,
+                          fontFamily: "'Inter', system-ui, sans-serif",
+                          fontSize: 13,
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <Icon size={15} />
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <TextArea
+                  placeholder={
+                    postType === "post"
+                      ? "Montre ton travail, partage un chantier…"
+                      : "Décris la mission : lieu, besoin, délai…"
+                  }
+                  value={newPost}
+                  onChange={e => setNewPost(e.target.value)}
+                  style={{ minHeight: 84 }}
+                  inputStyle={{ minHeight: 84 }}
+                />
+
+                {postImages.length > 0 && (
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: postImages.length === 1 ? "1fr" : "1fr 1fr",
+                      gap: 6,
+                      marginTop: 10,
+                    }}
+                  >
+                    {postImages.map((img, i) => (
+                      <div key={i} style={{ position: "relative" }}>
+                        <img
+                          src={img}
+                          alt=""
+                          style={{
+                            width: "100%",
+                            height: postImages.length === 1 ? 200 : 116,
+                            objectFit: "cover",
+                            borderRadius: R.sm,
+                            display: "block",
+                            border: `1px solid ${C.border}`,
+                          }}
+                        />
+                        <button
+                          onClick={() =>
+                            setPostImages(prev => prev.filter((_, j) => j !== i))
+                          }
+                          aria-label="Retirer la photo"
+                          style={{
+                            position: "absolute",
+                            top: 6,
+                            right: 6,
+                            width: 26,
+                            height: 26,
+                            display: "grid",
+                            placeItems: "center",
+                            borderRadius: "50%",
+                            background: "rgba(4,7,13,0.78)",
+                            border: "1px solid rgba(255,255,255,0.16)",
+                            color: "#fff",
+                            cursor: "pointer",
+                          }}
+                        >
+                          <X size={13} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  style={{ display: "none" }}
+                  onChange={handleImageUpload}
+                />
+
+                <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                  <Button
+                    variant="outline"
+                    full
+                    size="sm"
+                    icon={uploading ? <Loader2 size={15} className="eb-spin" /> : <ImageIcon size={15} />}
+                    onClick={() => fileRef.current?.click()}
+                    disabled={uploading}
+                  >
+                    {uploading
+                      ? "Envoi…"
+                      : postImages.length > 0
+                        ? `${postImages.length} photo${postImages.length > 1 ? "s" : ""}`
+                        : "Photos"}
+                  </Button>
+                  <Button
+                    full
+                    size="sm"
+                    loading={posting}
+                    icon={<Send size={15} />}
+                    onClick={submitPost}
+                    disabled={uploading}
+                  >
+                    Publier
+                  </Button>
+                </div>
+              </Card>
+
+              {/* Publications */}
+              {posts.length === 0 ? (
+                <EmptyState
+                  icon={<Zap size={22} />}
+                  title="Le fil est vide"
+                  text="Sois le premier à partager un chantier ou à publier une mission."
+                />
+              ) : (
+                posts.map(post => {
+                  const author = users.find(u => u.id === post.userId);
+                  if (!author) return null;
+                  return (
+                    <PostCard
+                      key={post.id}
+                      post={post}
+                      author={author}
+                      currentUserId={user.uid}
+                      users={users}
+                      commentValue={commentInputs[post.id] || ""}
+                      onCommentChange={(v) =>
+                        setCommentInputs({ ...commentInputs, [post.id]: v })
+                      }
+                      onComment={() => submitComment(post.id)}
+                      onLike={() => toggleLike(post.id, post.likes || [])}
+                      onOpenProfile={() => setViewProfile(author)}
+                      onOpenImage={setLightbox}
+                    />
+                  );
+                })
+              )}
+            </div>
           )}
-          <div style={{ ...S.avatar(COLORS.accent), cursor: "pointer" }} onClick={() => setViewProfile(profile)}>{profile.avatar}</div>
+
+          {/* ---------------- Membres ---------------- */}
+          {activeTab === "membres" && (
+            <div className="eb-fade" style={{ padding: "16px 14px 0" }}>
+              <SectionTitle
+                action={
+                  <Badge tone="neutral">
+                    {members.filter(u => u.approved).length} membre
+                    {members.filter(u => u.approved).length > 1 ? "s" : ""}
+                  </Badge>
+                }
+              >
+                Membres
+              </SectionTitle>
+
+              <Field
+                icon={<Search size={16} />}
+                placeholder="Rechercher un électricien, une ville…"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                style={{ marginBottom: 14 }}
+                inputStyle={{ height: 42 }}
+              />
+
+              {members.filter(u => u.approved).length === 0 ? (
+                <EmptyState
+                  icon={<Users size={22} />}
+                  title="Aucun membre trouvé"
+                  text="Essaie un autre nom, une autre ville ou une autre spécialité."
+                />
+              ) : (
+                members
+                  .filter(u => u.approved)
+                  .map(u => (
+                    <Card
+                      key={u.id}
+                      hover
+                      onClick={() => setViewProfile(u)}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 12,
+                        padding: 12,
+                        marginBottom: 8,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <Avatar name={u.name} size={44} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div
+                          style={{
+                            ...T.bodyStrong,
+                            color: C.text,
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 6,
+                          }}
+                        >
+                          <span
+                            style={{
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {u.name}
+                          </span>
+                          {u.role === "admin" && (
+                            <ShieldCheck size={13} style={{ color: C.accent }} />
+                          )}
+                        </div>
+                        <div
+                          style={{
+                            ...T.caption,
+                            color: C.accent,
+                            marginTop: 2,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {u.specialite || "Électricien"}
+                        </div>
+                        {u.ville && (
+                          <div
+                            style={{
+                              ...T.caption,
+                              color: C.faint,
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 4,
+                              marginTop: 2,
+                            }}
+                          >
+                            <MapPin size={11} />
+                            {u.ville}
+                          </div>
+                        )}
+                      </div>
+                      <ChevronRight size={17} style={{ color: C.faint }} />
+                    </Card>
+                  ))
+              )}
+            </div>
+          )}
+
+          {/* ---------------- Messages ---------------- */}
+          {activeTab === "messages" && !chatWith && (
+            <div className="eb-fade" style={{ padding: "16px 14px 0" }}>
+              <SectionTitle
+                action={<Badge tone="neutral">{approvedUsers.length}</Badge>}
+              >
+                Messages
+              </SectionTitle>
+
+              {approvedUsers.length === 0 ? (
+                <EmptyState
+                  icon={<MessageCircle size={22} />}
+                  title="Personne à contacter"
+                  text="Les autres membres apparaîtront ici une fois leur compte validé."
+                />
+              ) : (
+                approvedUsers.map(u => (
+                  <Card
+                    key={u.id}
+                    hover
+                    onClick={() => openChat(u)}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 12,
+                      padding: 12,
+                      marginBottom: 8,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <Avatar name={u.name} size={44} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ ...T.bodyStrong, color: C.text }}>{u.name}</div>
+                      <div style={{ ...T.caption, color: C.muted, marginTop: 2 }}>
+                        {u.specialite || "Électricien"}
+                      </div>
+                    </div>
+                    <div
+                      style={{
+                        width: 34,
+                        height: 34,
+                        borderRadius: "50%",
+                        background: C.accentSoft,
+                        border: `1px solid ${C.accentBorder}`,
+                        display: "grid",
+                        placeItems: "center",
+                        color: C.accent,
+                      }}
+                    >
+                      <MessageCircle size={15} />
+                    </div>
+                  </Card>
+                ))
+              )}
+            </div>
+          )}
+
+          {activeTab === "messages" && chatWith && (
+            <div
+              className="eb-fade"
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                height: "calc(100vh - 156px)",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 10,
+                  padding: "10px 14px",
+                  borderBottom: `1px solid ${C.border}`,
+                  background: C.surface,
+                }}
+              >
+                <IconButton label="Retour" onClick={() => setChatWith(null)}>
+                  <ArrowLeft size={19} />
+                </IconButton>
+                <Avatar
+                  name={chatWith.name}
+                  size={38}
+                  onClick={() => setViewProfile(chatWith)}
+                />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ ...T.bodyStrong, color: C.text }}>{chatWith.name}</div>
+                  <div style={{ ...T.caption, color: C.success }}>Membre du réseau</div>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  flex: 1,
+                  overflowY: "auto",
+                  padding: "16px 14px",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                  background:
+                    "radial-gradient(circle at 50% 0%, rgba(245,158,11,0.05), transparent 60%)",
+                }}
+              >
+                {messages.length === 0 && (
+                  <div style={{ textAlign: "center", margin: "auto 0" }}>
+                    <div style={{ ...T.small, color: C.faint }}>
+                      Aucun message. Dis bonjour 👋
+                    </div>
+                  </div>
+                )}
+                {messages.map((m, i) => {
+                  const mine = m.from === user.uid;
+                  return (
+                    <div
+                      key={i}
+                      style={{
+                        display: "flex",
+                        justifyContent: mine ? "flex-end" : "flex-start",
+                      }}
+                    >
+                      <div
+                        style={{
+                          maxWidth: "78%",
+                          background: mine
+                            ? "linear-gradient(135deg, #f59e0b, #fbbf24)"
+                            : C.surface,
+                          color: mine ? C.onAccent : C.text,
+                          border: mine ? "none" : `1px solid ${C.border}`,
+                          borderRadius: mine
+                            ? "16px 16px 4px 16px"
+                            : "16px 16px 16px 4px",
+                          padding: "9px 13px",
+                          ...T.small,
+                          boxShadow: mine ? SHADOW.accent : "none",
+                        }}
+                      >
+                        <div style={{ whiteSpace: "pre-wrap" }}>{m.text}</div>
+                        {m.createdAt && (
+                          <div
+                            style={{
+                              ...T.caption,
+                              fontSize: 10,
+                              opacity: 0.65,
+                              marginTop: 3,
+                              textAlign: mine ? "right" : "left",
+                            }}
+                          >
+                            {timeAgo(m.createdAt)}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+                <div ref={chatEndRef} />
+              </div>
+
+              <div
+                style={{
+                  display: "flex",
+                  gap: 8,
+                  padding: "10px 12px",
+                  paddingBottom: "max(10px, env(safe-area-inset-bottom))",
+                  borderTop: `1px solid ${C.border}`,
+                  background: C.surface,
+                }}
+              >
+                <Field
+                  placeholder="Écrire un message…"
+                  value={newMsg}
+                  onChange={e => setNewMsg(e.target.value)}
+                  onKeyDown={e => e.key === "Enter" && sendMessage()}
+                  style={{ flex: 1 }}
+                  inputStyle={{ height: 44, borderRadius: R.pill, background: C.surfaceAlt }}
+                />
+                <Button
+                  onClick={sendMessage}
+                  style={{ width: 44, padding: 0, borderRadius: R.pill }}
+                  aria-label="Envoyer"
+                >
+                  <Send size={17} />
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* ---------------- Admin ---------------- */}
+          {activeTab === "admin" && profile.role === "admin" && (
+            <div className="eb-fade" style={{ padding: "16px 14px 0" }}>
+              <SectionTitle>Administration</SectionTitle>
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr",
+                  gap: 10,
+                  marginBottom: 14,
+                }}
+              >
+                {[
+                  {
+                    value: users.filter(u => u.approved).length,
+                    label: "Membres actifs",
+                    color: C.success,
+                    icon: Users,
+                  },
+                  {
+                    value: posts.length,
+                    label: "Publications",
+                    color: C.accent,
+                    icon: Zap,
+                  },
+                ].map(({ value, label, color, icon: Icon }) => (
+                  <Card key={label} style={{ padding: 14 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        marginBottom: 8,
+                      }}
+                    >
+                      <span style={{ ...T.display, fontSize: 26, color }}>{value}</span>
+                      <span
+                        style={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: 9,
+                          background: `${color}18`,
+                          border: `1px solid ${color}33`,
+                          display: "grid",
+                          placeItems: "center",
+                          color,
+                        }}
+                      >
+                        <Icon size={15} />
+                      </span>
+                    </div>
+                    <div style={{ ...T.caption, color: C.muted }}>{label}</div>
+                  </Card>
+                ))}
+              </div>
+
+              <Card style={{ padding: 16, marginBottom: 18 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 10,
+                    marginBottom: 8,
+                  }}
+                >
+                  <span
+                    style={{
+                      width: 32,
+                      height: 32,
+                      borderRadius: 10,
+                      background: C.infoSoft,
+                      border: "1px solid rgba(79,142,247,0.3)",
+                      display: "grid",
+                      placeItems: "center",
+                      color: C.info,
+                    }}
+                  >
+                    <Download size={16} />
+                  </span>
+                  <div>
+                    <div style={{ ...T.h3 }}>Mise à jour de l'app</div>
+                    <div style={{ ...T.caption, color: C.faint }}>
+                      Distribution directe par GitHub
+                    </div>
+                  </div>
+                </div>
+                <p style={{ ...T.small, color: C.muted, margin: "0 0 12px" }}>
+                  Publie la dernière version construite par GitHub Actions. Les
+                  téléphones verront une proposition de mise à jour.
+                </p>
+
+                {ghRelease ? (
+                  <>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        background: C.bg,
+                        border: `1px solid ${C.border}`,
+                        borderRadius: R.md,
+                        padding: "10px 12px",
+                        marginBottom: 10,
+                      }}
+                    >
+                      <span style={{ ...T.small, color: C.textSoft }}>
+                        Version prête
+                      </span>
+                      <Badge tone="accent">{ghRelease.latestVersionName}</Badge>
+                    </div>
+                    <Button
+                      variant="success"
+                      full
+                      loading={publishing}
+                      icon={<CheckCircle2 size={16} />}
+                      onClick={publishRelease}
+                    >
+                      Publier cette version
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    variant="outline"
+                    full
+                    icon={<RefreshCw size={15} />}
+                    onClick={checkRelease}
+                  >
+                    Vérifier la dernière release
+                  </Button>
+                )}
+              </Card>
+
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  marginBottom: 10,
+                }}
+              >
+                <span style={{ ...T.overline, color: C.muted }}>
+                  Demandes en attente
+                </span>
+                <Badge tone={pendingUsers.length ? "danger" : "neutral"}>
+                  {pendingUsers.length}
+                </Badge>
+              </div>
+
+              {pendingUsers.length === 0 ? (
+                <EmptyState
+                  icon={<CheckCircle2 size={22} />}
+                  title="Tout est à jour"
+                  text="Aucune demande d'inscription en attente."
+                />
+              ) : (
+                pendingUsers.map(u => (
+                  <Card key={u.id} style={{ padding: 14, marginBottom: 8 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 11,
+                        marginBottom: 12,
+                      }}
+                    >
+                      <Avatar name={u.name} size={42} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ ...T.bodyStrong }}>{u.name}</div>
+                        <div style={{ ...T.caption, color: C.muted }}>
+                          {[u.ville, u.specialite].filter(Boolean).join(" · ")}
+                        </div>
+                      </div>
+                    </div>
+                    <Button
+                      variant="success"
+                      full
+                      size="sm"
+                      icon={<CheckCircle2 size={15} />}
+                      onClick={() => approveUser(u.id)}
+                    >
+                      Approuver
+                    </Button>
+                  </Card>
+                ))
+              )}
+            </div>
+          )}
+        </main>
+
+        {/* Barre d'onglets */}
+        <nav
+          style={{
+            position: "fixed",
+            bottom: 0,
+            left: "50%",
+            transform: "translateX(-50%)",
+            width: "100%",
+            maxWidth: 540,
+            zIndex: 30,
+            display: "flex",
+            gap: 2,
+            padding: "8px 10px",
+            paddingBottom: "max(8px, env(safe-area-inset-bottom))",
+            background: "rgba(10,16,28,0.9)",
+            backdropFilter: "blur(16px)",
+            WebkitBackdropFilter: "blur(16px)",
+            borderTop: `1px solid ${C.border}`,
+          }}
+        >
+          {tabs.map(({ id, icon: Icon, label }) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                onClick={() => {
+                  setActiveTab(id);
+                  setChatWith(null);
+                }}
+                className="eb-btn"
+                style={{
+                  flex: 1,
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  gap: 4,
+                  padding: "8px 4px",
+                  border: "none",
+                  borderRadius: R.md,
+                  background: active ? C.accentSoft : "transparent",
+                  color: active ? C.accent : C.faint,
+                  fontFamily: "'Inter', system-ui, sans-serif",
+                  fontSize: 10.5,
+                  fontWeight: active ? 700 : 500,
+                  letterSpacing: "0.01em",
+                  cursor: "pointer",
+                }}
+              >
+                <Icon size={20} strokeWidth={active ? 2.4 : 1.9} />
+                {label}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      <ProfileSheet
+        person={viewProfile}
+        currentUser={profile}
+        onClose={() => setViewProfile(null)}
+        onMessage={openChat}
+      />
+    </div>
+  );
+}
+
+/* ================================================================== */
+/* Carte de publication                                                */
+/* ================================================================== */
+
+function PostCard({
+  post,
+  author,
+  currentUserId,
+  users,
+  commentValue,
+  onCommentChange,
+  onComment,
+  onLike,
+  onOpenProfile,
+  onOpenImage
+}) {
+  const liked = (post.likes || []).includes(currentUserId);
+  const comments = post.comments || [];
+  const images = post.images || [];
+
+  return (
+    <Card style={{ padding: 14, marginBottom: 12 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
+        <Avatar name={author.name} size={42} onClick={onOpenProfile} />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div
+            style={{
+              ...T.bodyStrong,
+              color: C.text,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {author.name}
+          </div>
+          <div
+            style={{
+              ...T.caption,
+              color: C.faint,
+              display: "flex",
+              alignItems: "center",
+              gap: 4,
+              marginTop: 1,
+            }}
+          >
+            {author.ville && (
+              <>
+                <MapPin size={11} />
+                {author.ville}
+                <span style={{ opacity: 0.5 }}>·</span>
+              </>
+            )}
+            {timeAgo(post.createdAt) || "à l'instant"}
+          </div>
+        </div>
+        {post.type === "mission" && (
+          <Badge tone="danger" icon={<Megaphone size={11} />}>
+            Mission
+          </Badge>
+        )}
+      </div>
+
+      {post.content && (
+        <p
+          style={{
+            ...T.body,
+            color: C.textSoft,
+            margin: "0 0 12px",
+            whiteSpace: "pre-wrap",
+            wordBreak: "break-word",
+          }}
+        >
+          {post.content}
+        </p>
+      )}
+
+      {images.length > 0 && (
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: images.length === 1 ? "1fr" : "1fr 1fr",
+            gap: 4,
+            marginBottom: 12,
+            borderRadius: R.md,
+            overflow: "hidden",
+            border: `1px solid ${C.border}`,
+          }}
+        >
+          {images.map((img, i) => (
+            <img
+              key={i}
+              src={img}
+              alt=""
+              loading="lazy"
+              onClick={() => onOpenImage(img)}
+              style={{
+                width: "100%",
+                height: images.length === 1 ? 240 : 132,
+                objectFit: "cover",
+                cursor: "zoom-in",
+                display: "block",
+                background: C.surfaceAlt,
+              }}
+            />
+          ))}
+        </div>
+      )}
+
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 6,
+          paddingTop: 10,
+          borderTop: `1px solid ${C.border}`,
+        }}
+      >
+        <button
+          onClick={onLike}
+          className="eb-btn"
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 6,
+            height: 34,
+            padding: "0 12px",
+            borderRadius: R.pill,
+            background: liked ? C.accentSoft : "transparent",
+            border: `1px solid ${liked ? C.accentBorder : "transparent"}`,
+            color: liked ? C.accent : C.muted,
+            ...T.smallStrong,
+            cursor: "pointer",
+          }}
+        >
+          <Heart size={15} fill={liked ? C.accent : "none"} />
+          {(post.likes || []).length}
+        </button>
+        <div
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 6,
+            height: 34,
+            padding: "0 12px",
+            color: C.muted,
+            ...T.smallStrong,
+          }}
+        >
+          <MessageSquare size={15} />
+          {comments.length}
         </div>
       </div>
 
-      <div style={{ flex: 1, overflowY: "auto", paddingBottom: 70 }}>
-        {activeTab === "feed" && (
-          <div style={{ padding: 14 }}>
-            <div style={S.card}>
-              <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-                {["post", "mission"].map(t => (
-                  <button key={t} style={{ ...postType === t ? S.btn : S.btnOutline, padding: "7px 16px", fontSize: 12, flex: 1 }} onClick={() => setPostType(t)}>
-                    {t === "post" ? "📸 Publication" : "🚨 Mission"}
-                  </button>
-                ))}
+      {comments.length > 0 && (
+        <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+          {comments.map((c, i) => {
+            const auteur = users.find(u => u.id === c.userId);
+            return (
+              <div
+                key={i}
+                style={{
+                  background: C.bg,
+                  border: `1px solid ${C.border}`,
+                  borderRadius: R.sm,
+                  padding: "8px 11px",
+                  ...T.small,
+                  color: C.textSoft,
+                }}
+              >
+                <span style={{ color: C.accent, fontWeight: 600 }}>
+                  {auteur?.name || "Membre"}{" "}
+                </span>
+                {c.text}
               </div>
-              <textarea style={{ ...S.input, minHeight: 80, resize: "none", marginBottom: 10 }}
-                placeholder={postType === "post" ? "Montre ton travail..." : "Décris la mission..."}
-                value={newPost} onChange={e => setNewPost(e.target.value)} />
-              {postImages.length > 0 && (
-                <div style={{ display: "grid", gridTemplateColumns: postImages.length === 1 ? "1fr" : "1fr 1fr", gap: 6, marginBottom: 10 }}>
-                  {postImages.map((img, i) => (
-                    <div key={i} style={{ position: "relative" }}>
-                      <img src={img} alt="" style={{ width: "100%", height: postImages.length === 1 ? 200 : 120, objectFit: "cover", borderRadius: 10 }} />
-                      <div style={{ position: "absolute", top: 6, right: 6, background: "#000000aa", color: "#fff", borderRadius: "50%", width: 24, height: 24, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", fontSize: 12 }} onClick={() => setPostImages(prev => prev.filter((_, j) => j !== i))}>✕</div>
-                    </div>
-                  ))}
-                </div>
-              )}
-              <input ref={fileRef} type="file" accept="image/*" multiple style={{ display: "none" }} onChange={handleImageUpload} />
-              <div style={{ display: "flex", gap: 8 }}>
-                <button style={{ ...S.btnOutline, flex: 1 }} onClick={() => fileRef.current.click()}>
-                  {uploading ? "⏳ Envoi..." : `📷 ${postImages.length > 0 ? postImages.length + " photo(s)" : "Photos"}`}
-                </button>
-                <button style={{ ...S.btn, flex: 1 }} onClick={submitPost} disabled={uploading}>Publier</button>
-              </div>
-            </div>
+            );
+          })}
+        </div>
+      )}
 
-            {posts.map(post => {
-              const author = users.find(u => u.id === post.userId);
-              if (!author) return null;
-              const liked = (post.likes || []).includes(user.uid);
+      <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+        <Field
+          placeholder="Écrire un commentaire…"
+          value={commentValue}
+          onChange={e => onCommentChange(e.target.value)}
+          onKeyDown={e => e.key === "Enter" && onComment()}
+          style={{ flex: 1 }}
+          inputStyle={{ height: 38, borderRadius: R.pill, fontSize: 13 }}
+        />
+        <Button
+          variant="secondary"
+          onClick={onComment}
+          aria-label="Envoyer le commentaire"
+          style={{ width: 38, height: 38, padding: 0, borderRadius: R.pill }}
+        >
+          <Send size={15} />
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+/* ================================================================== */
+/* Fiche profil                                                        */
+/* ================================================================== */
+
+function ProfileSheet({ person, currentUser, onClose, onMessage }) {
+  if (!person) return null;
+  const isSelf = person.id === currentUser.id || person.uid === currentUser.uid;
+  const role = person.role === "admin" ? "Administrateur" : "Électricien";
+
+  return (
+    <Sheet open onClose={onClose}>
+      <div style={{ padding: "6px 22px 0" }}>
+        <div style={{ display: "flex", justifyContent: "flex-end" }}>
+          <IconButton label="Fermer" onClick={onClose}>
+            <X size={18} />
+          </IconButton>
+        </div>
+
+        <div style={{ textAlign: "center", marginTop: -6 }}>
+          <div style={{ display: "inline-block" }}>
+            <Avatar name={person.name} size={78} ring />
+          </div>
+          <h2 style={{ ...T.h1, margin: "14px 0 6px" }}>{person.name}</h2>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 6,
+            }}
+          >
+            <Badge tone={person.role === "admin" ? "accent" : "info"} icon={<ShieldCheck size={11} />}>
+              {role}
+            </Badge>
+            {person.approved === false && <Badge tone="danger">En attente</Badge>}
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr",
+            gap: 8,
+            margin: "20px 0 4px",
+          }}
+        >
+          <div
+            style={{
+              background: C.bg,
+              border: `1px solid ${C.border}`,
+              borderRadius: R.md,
+              padding: "11px 12px",
+            }}
+          >
+            <div
+              style={{
+                ...T.caption,
+                color: C.faint,
+                display: "flex",
+                alignItems: "center",
+                gap: 5,
+                marginBottom: 3,
+              }}
+            >
+              <MapPin size={11} /> Ville
+            </div>
+            <div style={{ ...T.smallStrong, color: C.text }}>
+              {person.ville || "Non renseignée"}
+            </div>
+          </div>
+          <div
+            style={{
+              background: C.bg,
+              border: `1px solid ${C.border}`,
+              borderRadius: R.md,
+              padding: "11px 12px",
+            }}
+          >
+            <div
+              style={{
+                ...T.caption,
+                color: C.faint,
+                display: "flex",
+                alignItems: "center",
+                gap: 5,
+                marginBottom: 3,
+              }}
+            >
+              <Briefcase size={11} /> Spécialité
+            </div>
+            <div style={{ ...T.smallStrong, color: C.text }}>
+              {person.specialite || "Électricité générale"}
+            </div>
+          </div>
+        </div>
+
+        {person.bio ? (
+          <p style={{ ...T.small, color: C.muted, margin: "14px 0 0" }}>{person.bio}</p>
+        ) : null}
+
+        {person.email && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              marginTop: 14,
+              padding: "10px 12px",
+              background: C.bg,
+              border: `1px solid ${C.border}`,
+              borderRadius: R.md,
+              ...T.small,
+              color: C.muted,
+              overflow: "hidden",
+            }}
+          >
+            <Mail size={14} style={{ flexShrink: 0 }} />
+            <span
+              style={{
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {person.email}
+            </span>
+          </div>
+        )}
+
+        <div style={{ display: "flex", gap: 8, marginTop: 20 }}>
+          {!isSelf && (
+            <Button full icon={<MessageCircle size={16} />} onClick={() => onMessage(person)}>
+              Envoyer un message
+            </Button>
+          )}
+          <Button
+            variant="secondary"
+            full={isSelf}
+            onClick={onClose}
+            style={isSelf ? undefined : { width: 110 }}
+          >
+            Fermer
+          </Button>
+        </div>
+      </div>
+    </Sheet>
+  );
+}
+
+/* ================================================================== */
+/* Écran de connexion                                                  */
+/* ================================================================== */
+
+function AuthScreen({
+  loginData,
+  setLoginData,
+  registerData,
+  setRegisterData,
+  handleLogin,
+  handleGoogle,
+  handleRegister
+}) {
+  const [page, setPage] = useState("login");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (fn) => {
+    setBusy(true);
+    try {
+      await fn();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const fields = [
+    { key: "name", label: "Nom complet", type: "text", icon: <User size={16} />, placeholder: "Ex. Ouédraogo Issa" },
+    { key: "ville", label: "Ville", type: "text", icon: <MapPin size={16} />, placeholder: "Ouagadougou" },
+    { key: "specialite", label: "Spécialité", type: "text", icon: <Briefcase size={16} />, placeholder: "Installation, dépannage…" },
+    { key: "email", label: "Email", type: "email", icon: <Mail size={16} />, placeholder: "ton@email.com" },
+    { key: "password", label: "Mot de passe", type: "password", icon: <Lock size={16} />, placeholder: "••••••••" }
+  ];
+
+  return (
+    <div
+      style={{
+        ...LAYOUT.app,
+        minHeight: "100vh",
+        display: "flex",
+        justifyContent: "center",
+        background:
+          "radial-gradient(circle at 50% -10%, rgba(245,158,11,0.16), transparent 55%), radial-gradient(circle at 100% 100%, rgba(79,142,247,0.10), transparent 45%), #070b14",
+      }}
+    >
+      <div
+        className="eb-shell"
+        style={{
+          ...LAYOUT.column,
+          padding: "calc(28px + env(safe-area-inset-top)) 20px 32px",
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "center",
+          minHeight: "100vh",
+        }}
+      >
+        <div style={{ textAlign: "center", marginBottom: 26 }}>
+          <div style={{ display: "inline-block" }}>
+            <Logo size={66} glow />
+          </div>
+          <h1 style={{ ...T.display, margin: "18px 0 6px", fontSize: 29 }}>
+            Elec<span style={{ color: C.accent }}>Burkina</span>
+          </h1>
+          <p style={{ ...T.small, color: C.muted, margin: 0 }}>
+            Le réseau professionnel des électriciens du Burkina Faso
+          </p>
+        </div>
+
+        <Card style={{ padding: 20 }}>
+          {/* Sélecteur */}
+          <div
+            style={{
+              display: "flex",
+              gap: 4,
+              background: C.bg,
+              border: `1px solid ${C.border}`,
+              borderRadius: R.md,
+              padding: 4,
+              marginBottom: 18,
+            }}
+          >
+            {[
+              { id: "login", label: "Connexion" },
+              { id: "register", label: "Inscription" }
+            ].map(({ id, label }) => {
+              const active = page === id;
               return (
-                <div key={post.id} style={S.card}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
-                    <div style={{ ...S.avatar(COLORS.blue), cursor: "pointer" }} onClick={() => setViewProfile(author)}>{author.avatar}</div>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontWeight: 700, fontSize: 14 }}>{author.name}</div>
-                      <div style={{ fontSize: 11, color: COLORS.muted }}>{author.ville}</div>
-                    </div>
-                    {post.type === "mission" && <span style={{ background: "#ef444420", color: COLORS.red, borderRadius: 8, padding: "3px 8px", fontSize: 11, fontWeight: 700 }}>🚨 MISSION</span>}
-                  </div>
-                  {post.content && <p style={{ margin: "0 0 10px", fontSize: 14, lineHeight: 1.6, whiteSpace: "pre-wrap" }}>{post.content}</p>}
-                  {post.images?.length > 0 && (
-                    <div style={{ display: "grid", gridTemplateColumns: post.images.length === 1 ? "1fr" : "1fr 1fr", gap: 4, marginBottom: 12, borderRadius: 12, overflow: "hidden" }}>
-                      {post.images.map((img, i) => (
-                        <img key={i} src={img} alt="" style={{ width: "100%", height: post.images.length === 1 ? 220 : 130, objectFit: "cover", cursor: "pointer", display: "block" }} onClick={() => setLightbox(img)} />
-                      ))}
-                    </div>
-                  )}
-                  <div style={{ display: "flex", gap: 16, borderTop: `1px solid ${COLORS.cardBorder}`, paddingTop: 10 }}>
-                    <button style={{ background: "none", border: "none", color: liked ? COLORS.accent : COLORS.muted, fontFamily: FONT, fontSize: 13, cursor: "pointer", fontWeight: liked ? 700 : 400 }} onClick={() => toggleLike(post.id, post.likes || [])}>
-                      ⚡ {(post.likes || []).length}
-                    </button>
-                    <button style={{ background: "none", border: "none", color: COLORS.muted, fontFamily: FONT, fontSize: 13, cursor: "pointer" }}>
-                      💬 {(post.comments || []).length}
-                    </button>
-                  </div>
-                  {(post.comments || []).map((c, i) => (
-                    <div key={i} style={{ background: "#1e2d4560", borderRadius: 10, padding: "8px 12px", marginTop: 8, fontSize: 13 }}>
-                      <span style={{ fontWeight: 700, color: COLORS.accent }}>{users.find(u => u.id === c.userId)?.name} </span>
-                      <span>{c.text}</span>
-                    </div>
-                  ))}
-                  <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
-                    <input style={{ ...S.input, flex: 1, padding: "8px 12px", fontSize: 13 }} placeholder="Commenter..." value={commentInputs[post.id] || ""} onChange={e => setCommentInputs({ ...commentInputs, [post.id]: e.target.value })} onKeyDown={e => e.key === "Enter" && submitComment(post.id)} />
-                    <button style={{ ...S.btn, padding: "8px 12px", fontSize: 12 }} onClick={() => submitComment(post.id)}>→</button>
-                  </div>
-                </div>
+                <button
+                  key={id}
+                  onClick={() => setPage(id)}
+                  className="eb-btn"
+                  style={{
+                    flex: 1,
+                    height: 36,
+                    border: "none",
+                    borderRadius: R.sm,
+                    background: active ? C.surfaceAlt : "transparent",
+                    color: active ? C.text : C.muted,
+                    fontFamily: "'Inter', system-ui, sans-serif",
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  {label}
+                </button>
               );
             })}
           </div>
-        )}
 
-        {activeTab === "membres" && (
-          <div style={{ padding: 14 }}>
-            <h3 style={{ margin: "0 0 14px", fontSize: 16, fontWeight: 800 }}>Membres</h3>
-            {users.filter(u => u.approved).map(u => (
-              <div key={u.id} style={{ ...S.card, display: "flex", alignItems: "center", gap: 12, cursor: "pointer" }} onClick={() => setViewProfile(u)}>
-                <div style={S.avatar(u.role === "admin" ? COLORS.accent : COLORS.blue)}>{u.avatar}</div>
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontWeight: 700, fontSize: 14 }}>{u.name}</div>
-                  <div style={{ fontSize: 12, color: COLORS.accent }}>{u.specialite}</div>
-                  <div style={{ fontSize: 11, color: COLORS.muted }}>📍 {u.ville}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+          {page === "login" ? (
+            <>
+              <Field
+                label="Email"
+                type="email"
+                icon={<Mail size={16} />}
+                placeholder="ton@email.com"
+                value={loginData.email}
+                onChange={e => setLoginData({ ...loginData, email: e.target.value })}
+                style={{ marginBottom: 12 }}
+              />
+              <Field
+                label="Mot de passe"
+                type="password"
+                icon={<Lock size={16} />}
+                placeholder="••••••••"
+                value={loginData.password}
+                onChange={e => setLoginData({ ...loginData, password: e.target.value })}
+                onKeyDown={e => e.key === "Enter" && submit(handleLogin)}
+                style={{ marginBottom: 18 }}
+              />
+              <Button
+                full
+                size="lg"
+                loading={busy}
+                onClick={() => submit(handleLogin)}
+              >
+                Se connecter
+              </Button>
 
-        {activeTab === "messages" && !chatWith && (
-          <div style={{ padding: 14 }}>
-            <h3 style={{ margin: "0 0 14px", fontSize: 16, fontWeight: 800 }}>Messages</h3>
-            {approvedUsers.map(u => (
-              <div key={u.id} style={{ ...S.card, display: "flex", alignItems: "center", gap: 12, cursor: "pointer" }} onClick={() => openChat(u)}>
-                <div style={S.avatar(COLORS.blue)}>{u.avatar}</div>
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontWeight: 700, fontSize: 14 }}>{u.name}</div>
-                  <div style={{ fontSize: 12, color: COLORS.muted }}>{u.specialite}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+              <Divider label="ou" />
 
-        {activeTab === "messages" && chatWith && (
-          <div style={{ display: "flex", flexDirection: "column", height: "calc(100vh - 130px)" }}>
-            <div style={{ background: COLORS.card, borderBottom: `1px solid ${COLORS.cardBorder}`, padding: "12px 16px", display: "flex", alignItems: "center", gap: 12 }}>
-              <span style={{ cursor: "pointer", color: COLORS.accent, fontSize: 22 }} onClick={() => setChatWith(null)}>←</span>
-              <div style={S.avatar(COLORS.blue)}>{chatWith.avatar}</div>
-              <div style={{ fontWeight: 700 }}>{chatWith.name}</div>
-            </div>
-            <div style={{ flex: 1, overflowY: "auto", padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
-              {messages.map((m, i) => {
-                const mine = m.from === user.uid;
-                return (
-                  <div key={i} style={{ display: "flex", justifyContent: mine ? "flex-end" : "flex-start" }}>
-                    <div style={{ background: mine ? COLORS.accent : COLORS.card, color: mine ? "#0a0f1e" : COLORS.text, borderRadius: 16, padding: "10px 14px", maxWidth: "75%", fontSize: 14, border: mine ? "none" : `1px solid ${COLORS.cardBorder}` }}>
-                      {m.text}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            <div style={{ padding: 12, borderTop: `1px solid ${COLORS.cardBorder}`, display: "flex", gap: 8 }}>
-              <input style={{ ...S.input, flex: 1 }} placeholder="Message..." value={newMsg} onChange={e => setNewMsg(e.target.value)} onKeyDown={e => e.key === "Enter" && sendMessage()} />
-              <button style={{ ...S.btn, padding: "10px 16px" }} onClick={sendMessage}>➤</button>
-            </div>
-          </div>
-        )}
+              <Button
+                variant="secondary"
+                full
+                size="lg"
+                icon={<GoogleMark size={18} />}
+                onClick={() => submit(handleGoogle)}
+              >
+                Continuer avec Google
+              </Button>
+            </>
+          ) : (
+            <>
+              {fields.map(({ key, label, type, icon, placeholder }) => (
+                <Field
+                  key={key}
+                  label={label}
+                  type={type}
+                  icon={icon}
+                  placeholder={placeholder}
+                  value={registerData[key]}
+                  onChange={e => setRegisterData({ ...registerData, [key]: e.target.value })}
+                  style={{ marginBottom: 12 }}
+                />
+              ))}
+              <Button
+                full
+                size="lg"
+                loading={busy}
+                icon={<Sparkles size={16} />}
+                onClick={() => submit(handleRegister)}
+                style={{ marginTop: 6 }}
+              >
+                Envoyer ma demande
+              </Button>
+              <p
+                style={{
+                  ...T.caption,
+                  color: C.faint,
+                  textAlign: "center",
+                  margin: "14px 0 0",
+                }}
+              >
+                Ton compte sera visible après validation par un administrateur.
+              </p>
+            </>
+          )}
+        </Card>
 
-        {activeTab === "admin" && profile.role === "admin" && (
-          <div style={{ padding: 14 }}>
-            <h3 style={{ margin: "0 0 14px", fontSize: 16, fontWeight: 800 }}>⚙️ Administration</h3>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 16 }}>
-              <div style={{ ...S.card, textAlign: "center", margin: 0 }}>
-                <div style={{ fontSize: 24, fontWeight: 900, color: COLORS.green }}>{users.filter(u => u.approved).length}</div>
-                <div style={{ fontSize: 11, color: COLORS.muted }}>Membres actifs</div>
-              </div>
-              <div style={{ ...S.card, textAlign: "center", margin: 0 }}>
-                <div style={{ fontSize: 24, fontWeight: 900, color: COLORS.accent }}>{posts.length}</div>
-                <div style={{ fontSize: 11, color: COLORS.muted }}>Publications</div>
-              </div>
-            </div>
-            <div style={S.card}>
-              <div style={{ fontWeight: 800, marginBottom: 6 }}>📦 Mise à jour de l'app</div>
-              <div style={{ fontSize: 12, color: COLORS.muted, lineHeight: 1.5, marginBottom: 10 }}>
-                Publie la dernière version construite par GitHub Actions. Les téléphones verront une proposition de mise à jour.
-              </div>
-              {ghRelease ? (
-                <>
-                  <div style={{ fontSize: 13, marginBottom: 10 }}>
-                    Version <strong style={{ color: COLORS.accent }}>{ghRelease.latestVersionName}</strong> prête
-                  </div>
-                  <button style={{ ...S.btn, width: "100%", background: COLORS.green }} onClick={publishRelease} disabled={publishing}>
-                    {publishing ? "Publication..." : "Publier cette version"}
-                  </button>
-                </>
-              ) : (
-                <button style={{ ...S.btnOutline, width: "100%" }} onClick={checkRelease}>
-                  Vérifier la dernière release GitHub
-                </button>
-              )}
-            </div>
-
-            <h4 style={{ color: COLORS.muted, fontSize: 12, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 10px" }}>En attente</h4>
-            {pendingUsers.length === 0 && <p style={{ color: COLORS.muted, fontSize: 13 }}>Aucune demande. ✅</p>}
-            {pendingUsers.map(u => (
-              <div key={u.id} style={S.card}>
-                <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
-                  <div style={S.avatar("#64748b")}>{u.avatar}</div>
-                  <div>
-                    <div style={{ fontWeight: 700 }}>{u.name}</div>
-                    <div style={{ fontSize: 12, color: COLORS.muted }}>{u.ville} · {u.specialite}</div>
-                  </div>
-                </div>
-                <button style={{ ...S.btn, width: "100%", background: COLORS.green }} onClick={() => approveUser(u.id)}>✅ Approuver</button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div style={{ position: "fixed", bottom: 0, left: "50%", transform: "translateX(-50%)", width: "100%", maxWidth: 480, background: COLORS.card, borderTop: `1px solid ${COLORS.cardBorder}`, display: "flex", zIndex: 10 }}>
-        {[
-          { id: "feed", icon: "🏠", label: "Accueil" },
-          { id: "membres", icon: "👷", label: "Membres" },
-          { id: "messages", icon: "💬", label: "Messages" },
-          ...(profile.role === "admin" ? [{ id: "admin", icon: "⚙️", label: "Admin" }] : []),
-        ].map(tab => (
-          <button key={tab.id} style={S.tab(activeTab === tab.id)} onClick={() => { setActiveTab(tab.id); setChatWith(null); }}>
-            <div style={{ fontSize: 18 }}>{tab.icon}</div>
-            <div style={{ marginTop: 2 }}>{tab.label}</div>
-          </button>
-        ))}
+        <p
+          style={{
+            ...T.caption,
+            color: C.faint,
+            textAlign: "center",
+            marginTop: 22,
+          }}
+        >
+          En continuant, tu rejoins la communauté des électriciens du Burkina Faso.
+        </p>
       </div>
     </div>
   );
 }
 
-function LoginPage({ S, loginData, setLoginData, registerData, setRegisterData, handleLogin, handleGoogle, handleRegister, notification }) {
-  const [page, setPage] = useState("login");
-  return (
-    <div style={{ ...S.app, padding: 24, display: "flex", flexDirection: "column", justifyContent: "center", minHeight: "100vh" }}>
-      <style>{`@import url('https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800;900&display=swap');`}</style>
-      {notification && <Notif n={notification} />}
-      <div style={{ textAlign: "center", marginBottom: 32 }}>
-        <div style={{ fontSize: 48 }}>⚡</div>
-        <h1 style={{ fontSize: 26, fontWeight: 900, margin: 0, color: "#f59e0b" }}>ElecBurkina</h1>
-        <p style={{ color: "#94a3b8", fontSize: 13, margin: "4px 0 0" }}>Réseau des Électriciens du Burkina Faso</p>
-      </div>
-      {page === "login" ? (
-        <div style={S.card}>
-          <input style={{ ...S.input, marginBottom: 10 }} placeholder="Email" value={loginData.email} onChange={e => setLoginData({ ...loginData, email: e.target.value })} />
-          <input style={{ ...S.input, marginBottom: 16 }} placeholder="Mot de passe" type="password" value={loginData.password} onChange={e => setLoginData({ ...loginData, password: e.target.value })} onKeyDown={e => e.key === "Enter" && handleLogin()} />
-          <button style={{ ...S.btn, width: "100%", marginBottom: 10 }} onClick={handleLogin}>Se connecter</button>
-          <button style={{ ...S.btnOutline, width: "100%", marginBottom: 16 }} onClick={handleGoogle}>🌐 Continuer avec Google</button>
-          <div style={{ textAlign: "center" }}>
-            <span style={{ color: "#94a3b8", fontSize: 13 }}>Pas encore membre ? </span>
-            <span style={{ color: "#f59e0b", fontSize: 13, cursor: "pointer", fontWeight: 700 }} onClick={() => setPage("register")}>S'inscrire</span>
-          </div>
-        </div>
-      ) : (
-        <div style={S.card}>
-          <span style={{ cursor: "pointer", color: "#f59e0b", fontSize: 14, display: "block", marginBottom: 12 }} onClick={() => setPage("login")}>← Retour</span>
-          {[["Nom complet","name","text"],["Ville","ville","text"],["Spécialité","specialite","text"],["Email","email","email"],["Mot de passe","password","password"]].map(([label, key, type]) => (
-            <div key={key} style={{ marginBottom: 10 }}>
-              <input style={S.input} type={type} placeholder={label} value={registerData[key]} onChange={e => setRegisterData({ ...registerData, [key]: e.target.value })} />
-            </div>
-          ))}
-          <button style={{ ...S.btn, width: "100%" }} onClick={handleRegister}>Envoyer la demande</button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Notif({ n }) {
-  return (
-    <div style={{ position: "fixed", top: 16, left: "50%", transform: "translateX(-50%)", zIndex: 999, background: n.type === "error" ? "#ef4444" : "#22c55e", color: "#fff", borderRadius: 12, padding: "10px 20px", fontSize: 13, fontWeight: 700, boxShadow: "0 4px 20px rgba(0,0,0,0.4)", fontFamily: "'Sora', sans-serif", whiteSpace: "nowrap" }}>
-      {n.msg}
-    </div>
-  );
-}
+/* ================================================================== */
+/* Fenêtre de mise à jour                                              */
+/* ================================================================== */
 
 function UpdateModal({ info, onDownload, onLater }) {
   return (
-    <div style={{ position: "fixed", inset: 0, background: "#000000cc", zIndex: 500, display: "flex", alignItems: "center", justifyContent: "center", padding: 24 }}>
-      <div style={{ background: "#111827", border: "1px solid #1e2d45", borderRadius: 18, padding: 24, maxWidth: 360, width: "100%", fontFamily: "'Sora', sans-serif", color: "#f1f5f9", boxShadow: "0 10px 40px rgba(0,0,0,0.6)" }}>
-        <div style={{ fontSize: 38, textAlign: "center" }}>⬆️</div>
-        <h3 style={{ textAlign: "center", margin: "8px 0 4px", color: "#f59e0b", fontSize: 20 }}>Nouvelle version</h3>
-        <p style={{ textAlign: "center", color: "#94a3b8", fontSize: 13, margin: "0 0 14px" }}>
-          ElecBurkina {info.latestVersionName} est disponible.
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 800,
+        background: "rgba(4,7,13,0.78)",
+        backdropFilter: "blur(6px)",
+        display: "grid",
+        placeItems: "center",
+        padding: 24,
+      }}
+    >
+      <div
+        className="eb-sheet"
+        style={{
+          width: "100%",
+          maxWidth: 360,
+          background: C.surface,
+          border: `1px solid ${C.border}`,
+          borderRadius: 22,
+          padding: 24,
+          boxShadow: SHADOW.raised,
+        }}
+      >
+        <div
+          style={{
+            width: 58,
+            height: 58,
+            borderRadius: 18,
+            background: C.accentSoft,
+            border: `1px solid ${C.accentBorder}`,
+            display: "grid",
+            placeItems: "center",
+            margin: "0 auto 16px",
+            color: C.accent,
+          }}
+        >
+          <Download size={26} />
+        </div>
+        <h3 style={{ ...T.h1, textAlign: "center", margin: "0 0 6px" }}>
+          Nouvelle version
+        </h3>
+        <p style={{ ...T.small, textAlign: "center", color: C.muted, margin: "0 0 16px" }}>
+          ElecBurkina <strong style={{ color: C.accent }}>{info.latestVersionName}</strong>{" "}
+          est disponible.
         </p>
         {info.notes && (
-          <p style={{ background: "#1e2d4560", borderRadius: 10, padding: "10px 12px", fontSize: 12, color: "#cbd5e1", lineHeight: 1.5, margin: "0 0 14px", whiteSpace: "pre-wrap" }}>
+          <p
+            style={{
+              ...T.small,
+              background: C.bg,
+              border: `1px solid ${C.border}`,
+              borderRadius: R.md,
+              padding: "11px 13px",
+              color: C.textSoft,
+              margin: "0 0 16px",
+              whiteSpace: "pre-wrap",
+            }}
+          >
             {info.notes}
           </p>
         )}
-        <button style={{ width: "100%", background: "#f59e0b", color: "#0a0f1e", border: "none", borderRadius: 10, padding: "12px 20px", fontFamily: "'Sora', sans-serif", fontWeight: 800, fontSize: 14, cursor: "pointer" }} onClick={onDownload}>
-          Télécharger la mise à jour
-        </button>
+        <Button full size="lg" icon={<Download size={17} />} onClick={onDownload}>
+          Télécharger
+        </Button>
         {!info.mandatory && (
-          <button style={{ width: "100%", background: "transparent", color: "#94a3b8", border: "none", padding: "12px 20px", fontFamily: "'Sora', sans-serif", fontWeight: 600, fontSize: 13, cursor: "pointer" }} onClick={onLater}>
+          <Button variant="ghost" full onClick={onLater} style={{ marginTop: 6 }}>
             Plus tard
-          </button>
+          </Button>
         )}
       </div>
     </div>
