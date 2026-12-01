@@ -637,10 +637,72 @@ export default function App() {
           </div>
         </header>
 
-        <main style={{ flex: 1, paddingBottom: 96 }}>
+        <main
+          style={{
+            flex: 1,
+            paddingBottom: activeTab === "messages" && chatWith ? 0 : 96,
+          }}
+        >
           {/* ---------------- Fil ---------------- */}
           {activeTab === "feed" && (
             <div className="eb-fade" style={{ padding: "14px 14px 0" }}>
+              {/* Bandeau d'accueil */}
+              <Card
+                style={{
+                  position: "relative",
+                  overflow: "hidden",
+                  padding: 18,
+                  marginBottom: 14,
+                  background:
+                    "radial-gradient(130% 150% at 100% 0%, rgba(245,158,11,0.22), transparent 55%), linear-gradient(160deg, #12203a 0%, #0e1728 100%)",
+                  border: `1px solid ${C.borderStrong}`,
+                }}
+              >
+                <svg
+                  width="160"
+                  height="160"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  style={{ position: "absolute", right: -30, top: -22, opacity: 0.08 }}
+                >
+                  <polygon
+                    points="15.1,3.1 7.5,14.1 11.6,14.1 9.2,20.9 16.5,10.6 12.2,10.6"
+                    fill={C.accent}
+                  />
+                </svg>
+                <div style={{ position: "relative" }}>
+                  <div style={{ ...T.overline, color: C.accent }}>
+                    Réseau professionnel
+                  </div>
+                  <h1 style={{ ...T.h1, margin: "6px 0 5px" }}>
+                    Bonjour {(profile.name || "").split(" ")[0] || "à toi"}
+                  </h1>
+                  <p style={{ ...T.small, color: C.muted, margin: 0, maxWidth: 330 }}>
+                    Partage tes chantiers, trouve des missions et échange avec les
+                    électriciens du Burkina Faso.
+                  </p>
+                  <div style={{ display: "flex", gap: 22, marginTop: 14 }}>
+                    {[
+                      { value: users.filter(u => u.approved).length, label: "Membres" },
+                      { value: posts.length, label: "Publications" },
+                      {
+                        value: posts.filter(p => p.type === "mission").length,
+                        label: "Missions",
+                      },
+                    ].map(({ value, label }) => (
+                      <div key={label}>
+                        <div style={{ ...T.h2, color: C.text, lineHeight: 1.1 }}>
+                          {value}
+                        </div>
+                        <div style={{ ...T.caption, color: C.faint, marginTop: 1 }}>
+                          {label}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </Card>
+
               {/* Composeur */}
               <Card style={{ padding: 14, marginBottom: 14 }}>
                 <div
@@ -996,7 +1058,7 @@ export default function App() {
               style={{
                 display: "flex",
                 flexDirection: "column",
-                height: "calc(100vh - 156px)",
+                height: "calc(100vh - 60px)",
               }}
             >
               <div
@@ -1309,6 +1371,7 @@ export default function App() {
         </main>
 
         {/* Barre d'onglets */}
+        {!(activeTab === "messages" && chatWith) && (
         <nav
           style={{
             position: "fixed",
@@ -1362,6 +1425,7 @@ export default function App() {
             );
           })}
         </nav>
+        )}
       </div>
 
       <ProfileSheet
