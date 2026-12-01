@@ -1,9 +1,8 @@
 import { useState, useEffect, useRef } from "react";
-import { auth, provider, db } from "./firebase";
+import { auth, signInWithGoogle, db } from "./firebase";
 import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
-  signInWithPopup,
   signOut,
   onAuthStateChanged
 } from "firebase/auth";
@@ -182,14 +181,14 @@ export default function App() {
 
   const handleGoogle = async () => {
     try {
-      const result = await signInWithPopup(auth, provider);
-      const u = result.user;
+      const u = await signInWithGoogle();
       const snap = await getDoc(doc(db, "users", u.uid));
       if (!snap.exists()) {
+        const nom = u.displayName || (u.email || "").split("@")[0] || "Membre";
         await setDoc(doc(db, "users", u.uid), {
-          name: u.displayName,
+          name: nom,
           email: u.email,
-          avatar: u.displayName.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2),
+          avatar: nom.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2),
           ville: "",
           specialite: "",
           bio: "",
@@ -200,6 +199,15 @@ export default function App() {
         });
       }
     } catch (e) {
+      // Annulation par l'utilisateur : pas de message d'erreur.
+      if (
+        e?.code === "auth/popup-closed-by-user" ||
+        e?.code === "auth/cancelled-popup-request" ||
+        e?.message === "User cancelled flow"
+      ) {
+        return;
+      }
+      console.log("Google:", e?.code || e?.message || e);
       showNotif("Erreur connexion Google", "error");
     }
   };

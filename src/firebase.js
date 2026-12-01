@@ -1,7 +1,14 @@
 import { initializeApp } from "firebase/app";
-import { getAuth, GoogleAuthProvider } from "firebase/auth";
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithCredential,
+  signInWithPopup
+} from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
 import { getMessaging, getToken, onMessage } from "firebase/messaging";
+import { Capacitor } from "@capacitor/core";
+import { FirebaseAuthentication } from "@capacitor-firebase/authentication";
 
 const firebaseConfig = {
   apiKey: "AIzaSyC5IouPvaXLOosuJkRae8QdR-BS1UcfMZI",
@@ -25,6 +32,33 @@ try {
   console.log("Messaging non supporté");
 }
 export { messaging };
+
+/**
+ * Connexion Google.
+ * - Web : popup classique.
+ * - Android : fenêtre native Google Play Services (plugin Capacitor), puis
+ *   ouverture de session côté SDK JavaScript avec le jeton d'identité.
+ *   Nécessite l'empreinte SHA-1 de l'application dans la console Firebase.
+ */
+export async function signInWithGoogle() {
+  if (!Capacitor.isNativePlatform()) {
+    const result = await signInWithPopup(auth, provider);
+    return result.user;
+  }
+
+  const native = await FirebaseAuthentication.signInWithGoogle({
+    skipNativeAuth: true
+  });
+  const idToken = native?.credential?.idToken;
+  if (!idToken) {
+    throw new Error("Jeton Google absent");
+  }
+  const result = await signInWithCredential(
+    auth,
+    GoogleAuthProvider.credential(idToken)
+  );
+  return result.user;
+}
 
 export const requestNotificationPermission = async (userId) => {
   try {
