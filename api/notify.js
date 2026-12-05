@@ -1,8 +1,28 @@
 // api/notify.js — envoi de notifications push (Vercel Serverless Function)
 // Variable d'environnement Vercel requise :
 //   FIREBASE_SERVICE_ACCOUNT = contenu JSON complet de la clé de compte de service
+//
+// Types acceptés :
+//   message   → message privé (vérifie qu'une conversation existe)
+//   comment   → commentaire sur une publication (notifie l'auteur)
+//   approval  → compte approuvé (admin uniquement)
+//   post      → nouvelle publication (tous les membres)
+//   mission   → nouvelle mission (tous les membres)
+//   update    → nouvelle version de l'app (admin uniquement, tous les membres)
 
 const admin = require("firebase-admin");
+
+const ADMIN_EMAIL = "emailnabonswendepourde@gmail.com";
+const MAX_BATCH = 500;
+
+const ROUTES = {
+  message: "messages",
+  comment: "feed",
+  post: "feed",
+  mission: "feed",
+  approval: "profile",
+  update: "update",
+};
 
 function getApp() {
   if (admin.apps.length) return admin.app();
@@ -13,6 +33,60 @@ function getApp() {
 
 // Les deux uid triés forment la clé de conversation utilisée par l'app
 const conversationKey = (a, b) => [a, b].sort().join("_");
+
+function parPaquets(tableau, taille) {
+  const paquets = [];
+  for (let i = 0; i < tableau.length; i += taille) {
+    paquets.push(tableau.slice(i, i + taille));
+  }
+  return paquets;
+}
+
+// Envoie le message à une liste de tokens et supprime les tokens invalides.
+async function envoyer(messaging, tokens, message, proprietaires) {
+  let sent = 0;
+  let failed = 0;
+  let cleaned = 0;
+  const perimes = new Map();
+
+  for (const paquet of parPaquets(tokens, MAX_BATCH)) {
+    const result = await messaging.sendEachForMulticast({
+      tokens: paquet,
+      ...message,
+    });
+    sent += result.successCount;
+    failed += result.failureCount;
+
+    result.responses.forEach((reponse, index) => {
+      const code = reponse.error && reponse.error.code;
+      if (
+        code === "messaging/registration-token-not-registered" ||
+        code === "messaging/invalid-registration-token" ||
+        code === "messaging/invalid-argument"
+      ) {
+        const token = paquet[index];
+        const proprietaire = proprietaires.get(token);
+        if (proprietaire) {
+          if (!perimes.has(proprietaire)) perimes.set(proprietaire, []);
+          perimes.get(proprietaire).push(token);
+          cleaned += 1;
+        }
+      }
+    });
+  }
+
+  for (const [ref, tokensPerimes] of perimes) {
+    try {
+      await ref.update({
+        fcmTokens: admin.firestore.FieldValue.arrayRemove(...tokensPerimes),
+      });
+    } catch (e) {
+      console.log("nettoyage tokens:", e.code || e.message);
+    }
+  }
+
+  return { sent, failed, cleaned };
+}
 
 module.exports = async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -25,6 +99,7 @@ module.exports = async function handler(req, res) {
   try {
     getApp();
     const db = admin.firestore();
+    const messaging = admin.messaging();
 
     const idToken = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
     if (!idToken) return res.status(401).json({ error: "Token manquant" });
@@ -32,34 +107,33 @@ module.exports = async function handler(req, res) {
     const decoded = await admin.auth().verifyIdToken(idToken);
     const callerUid = decoded.uid;
 
-    const { toUid, title, body, data = {} } = req.body || {};
-    if (!toUid || !title) return res.status(400).json({ error: "toUid et title requis" });
-    if (toUid === callerUid) return res.status(400).json({ error: "Destinataire invalide" });
+    const {
+      toUid,
+      audience,
+      type = "message",
+      title,
+      body,
+      data = {},
+    } = req.body || {};
 
-    // Anti-spam : l'appelant doit avoir une conversation avec le destinataire.
-    // (le message vient d'être écrit, donc la conversation existe)
-    const key = conversationKey(callerUid, toUid);
-    const chats = await db
-      .collection("messages")
-      .doc(key)
-      .collection("chats")
-      .limit(1)
-      .get();
-    if (chats.empty) return res.status(403).json({ error: "Pas de conversation" });
+    if (!title) return res.status(400).json({ error: "title requis" });
+    if (!ROUTES[type]) return res.status(400).json({ error: "type inconnu" });
 
-    const userRef = db.collection("users").doc(toUid);
-    const snap = await userRef.get();
-    const tokens = (snap.data() || {}).fcmTokens || [];
-    if (!tokens.length) return res.json({ sent: 0, reason: "aucun token" });
+    const callerSnap = await db.collection("users").doc(callerUid).get();
+    const caller = callerSnap.data() || {};
+    const isAdmin = decoded.email === ADMIN_EMAIL || caller.role === "admin";
 
-    // Les valeurs de `data` doivent être des chaînes
-    const payloadData = { route: "messages" };
-    Object.entries(data).forEach(([k, v]) => {
-      if (v !== undefined && v !== null) payloadData[k] = String(v);
+    // Les valeurs de `data` doivent être des chaînes.
+    const payloadData = {};
+    Object.entries(data || {}).forEach(([cle, valeur]) => {
+      if (valeur !== undefined && valeur !== null) {
+        payloadData[cle] = String(valeur);
+      }
     });
+    payloadData.route = ROUTES[type];
+    payloadData.type = type;
 
-    const result = await admin.messaging().sendEachForMulticast({
-      tokens,
+    const message = {
       notification: {
         title: String(title).slice(0, 120),
         body: String(body || "").slice(0, 300),
@@ -72,29 +146,89 @@ module.exports = async function handler(req, res) {
           sound: "default",
         },
       },
-    });
+    };
 
-    // Nettoyage des tokens qui ne sont plus valides
-    const stale = [];
-    result.responses.forEach((r, i) => {
-      const code = r.error && r.error.code;
-      if (
-        code === "messaging/registration-token-not-registered" ||
-        code === "messaging/invalid-registration-token" ||
-        code === "messaging/invalid-argument"
-      ) {
-        stale.push(tokens[i]);
+    /* -------------------- Diffusion à tous les membres -------------------- */
+    if (audience === "all") {
+      if (!["post", "mission", "update"].includes(type)) {
+        return res.status(400).json({ error: "Diffusion non autorisée pour ce type" });
       }
-    });
-    if (stale.length) {
-      await userRef.update({ fcmTokens: admin.firestore.FieldValue.arrayRemove(...stale) });
+      if (type === "update" && !isAdmin) {
+        return res.status(403).json({ error: "Réservé à l'administrateur" });
+      }
+      if ((type === "post" || type === "mission") && !(caller.approved || isAdmin)) {
+        return res.status(403).json({ error: "Compte non approuvé" });
+      }
+
+      // Vérifie que la publication vient bien de l'appelant.
+      if (type === "post" || type === "mission") {
+        if (!payloadData.postId) {
+          return res.status(400).json({ error: "postId requis" });
+        }
+        const post = await db.collection("posts").doc(payloadData.postId).get();
+        if (!post.exists || post.data().userId !== callerUid) {
+          return res.status(403).json({ error: "Publication introuvable" });
+        }
+      }
+
+      const usersSnap = await db.collection("users").get();
+      const proprietaires = new Map();
+      const tokens = [];
+
+      usersSnap.forEach((doc) => {
+        if (doc.id === callerUid) return;
+        const liste = (doc.data() || {}).fcmTokens || [];
+        liste.forEach((token) => {
+          if (typeof token === "string" && !proprietaires.has(token)) {
+            proprietaires.set(token, doc.ref);
+            tokens.push(token);
+          }
+        });
+      });
+
+      if (!tokens.length) return res.json({ sent: 0, reason: "aucun token" });
+
+      const stats = await envoyer(messaging, tokens, message, proprietaires);
+      return res.json(stats);
     }
 
-    return res.json({
-      sent: result.successCount,
-      failed: result.failureCount,
-      cleaned: stale.length,
-    });
+    /* -------------------- Notification à un membre -------------------- */
+    if (!toUid) return res.status(400).json({ error: "toUid requis" });
+    if (toUid === callerUid) return res.status(400).json({ error: "Destinataire invalide" });
+
+    if (type === "message") {
+      // Anti-spam : l'appelant doit avoir une conversation avec le destinataire.
+      const key = conversationKey(callerUid, toUid);
+      const chats = await db
+        .collection("messages")
+        .doc(key)
+        .collection("chats")
+        .limit(1)
+        .get();
+      if (chats.empty) return res.status(403).json({ error: "Pas de conversation" });
+    } else if (type === "approval") {
+      if (!isAdmin) return res.status(403).json({ error: "Réservé à l'administrateur" });
+    } else if (type === "comment") {
+      if (!payloadData.postId) return res.status(400).json({ error: "postId requis" });
+      const post = await db.collection("posts").doc(payloadData.postId).get();
+      if (!post.exists) return res.status(404).json({ error: "Publication introuvable" });
+      if (post.data().userId !== toUid) {
+        return res.status(403).json({ error: "Destinataire incorrect" });
+      }
+    } else {
+      return res.status(400).json({ error: "Type non autorisé pour un destinataire unique" });
+    }
+
+    const userRef = db.collection("users").doc(toUid);
+    const snap = await userRef.get();
+    const tokens = ((snap.data() || {}).fcmTokens || []).filter(
+      (t) => typeof t === "string"
+    );
+    if (!tokens.length) return res.json({ sent: 0, reason: "aucun token" });
+
+    const proprietaires = new Map(tokens.map((token) => [token, userRef]));
+    const stats = await envoyer(messaging, tokens, message, proprietaires);
+    return res.json(stats);
   } catch (e) {
     console.error("notify error:", e);
 

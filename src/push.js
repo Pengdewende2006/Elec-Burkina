@@ -90,9 +90,10 @@ export async function initPush(userId, onOpen, onForeground) {
 
 /**
  * Demande au serveur d'envoyer une notification à un autre utilisateur.
+ * `type` précise la nature de l'événement (message, approval, comment…).
  * Échoue silencieusement : ne doit jamais casser l'action en cours.
  */
-export async function notifyUser({ toUid, title, body, data = {} }) {
+export async function notifyUser({ toUid, type = "message", title, body, data = {} }) {
   try {
     const current = auth.currentUser;
     if (!current || !toUid || toUid === current.uid) return;
@@ -104,10 +105,34 @@ export async function notifyUser({ toUid, title, body, data = {} }) {
         "Content-Type": "application/json",
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ toUid, title, body, data }),
+      body: JSON.stringify({ toUid, type, title, body, data }),
     });
     if (!res.ok) console.log("notify:", res.status, await res.text());
   } catch (e) {
     console.log("notifyUser:", e);
+  }
+}
+
+/**
+ * Envoie une notification à tous les membres (publication, mission,
+ * nouvelle version de l'application…). Le serveur vérifie les droits.
+ */
+export async function notifyAll({ type, title, body, data = {} }) {
+  try {
+    const current = auth.currentUser;
+    if (!current || !type || !title) return;
+
+    const token = await current.getIdToken();
+    const res = await fetch(`${API_BASE}/api/notify`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ audience: "all", type, title, body, data }),
+    });
+    if (!res.ok) console.log("notifyAll:", res.status, await res.text());
+  } catch (e) {
+    console.log("notifyAll:", e);
   }
 }

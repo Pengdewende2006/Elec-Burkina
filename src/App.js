@@ -45,9 +45,13 @@ import {
   CheckCircle2,
   Sparkles,
   ImageIcon,
-  Zap
+  Zap,
+  Wrench,
+  Sun,
+  Pencil
 } from "lucide-react";
-import { initPush, notifyUser } from "./push";
+import { initPush, notifyUser, notifyAll } from "./push";
+import DimZagre from "./dimzagre/DimZagre";
 import {
   checkForUpdate,
   fetchLatestRelease,
@@ -95,6 +99,7 @@ export default function App() {
   const [posts, setPosts] = useState([]);
   const [messages, setMessages] = useState([]);
   const [activeTab, setActiveTab] = useState("feed");
+  const [activeTool, setActiveTool] = useState(null);
   const [loginData, setLoginData] = useState({ email: "", password: "" });
   const [registerData, setRegisterData] = useState({ name: "", ville: "", specialite: "", email: "", password: "" });
   const [newPost, setNewPost] = useState("");
@@ -177,12 +182,37 @@ export default function App() {
     return () => unsub();
   }, []);
 
+  // Le profil de l'utilisateur connecté reste synchronisé : une approbation
+  // ou une modification est visible sans recharger l'application.
+  useEffect(() => {
+    if (!user) return;
+    const unsub = onSnapshot(
+      doc(db, "users", user.uid),
+      (snap) => {
+        if (snap.exists()) setProfile(snap.data());
+      },
+      (e) => console.log("profil:", e.code)
+    );
+    return () => unsub();
+  }, [user]);
+
   useEffect(() => {
     if (!user) return;
     initPush(
       user.uid,
       (data) => {
-        if (data && data.route === "messages") setActiveTab("messages");
+        if (!data) return;
+        if (data.route === "messages") {
+          setActiveTab("messages");
+        } else if (data.route === "outils") {
+          setActiveTool(null);
+          setActiveTab("outils");
+        } else if (data.route === "admin") {
+          setActiveTab("admin");
+        } else {
+          setActiveTool(null);
+          setActiveTab("feed");
+        }
       },
       ({ title, body }) => showNotifRef.current(`${title} — ${body}`)
     );
@@ -297,6 +327,24 @@ export default function App() {
   const approveUser = async (userId) => {
     await updateDoc(doc(db, "users", userId), { approved: true });
     showNotif("Électricien approuvé !");
+    notifyUser({
+      toUid: userId,
+      type: "approval",
+      title: "Compte approuvé",
+      body: "Ton profil a été validé. Tu peux maintenant accéder au réseau ElecBurkina.",
+      data: { route: "profile" },
+    });
+  };
+
+  // Modification du profil par l'électricien lui-même.
+  const saveProfile = async (donnees) => {
+    const uid = user.uid;
+    await updateDoc(doc(db, "users", uid), donnees);
+    setProfile((p) => (p ? { ...p, ...donnees } : p));
+    setViewProfile((p) =>
+      p && (p.id === uid || p.uid === uid) ? { ...p, ...donnees } : p
+    );
+    showNotif("Profil mis à jour !");
   };
 
   const downloadUpdate = async () => {
@@ -324,6 +372,12 @@ export default function App() {
     try {
       await publishVersion(ghRelease);
       showNotif("Mise à jour publiée !");
+      notifyAll({
+        type: "update",
+        title: "Mise à jour disponible",
+        body: `ElecBurkina ${ghRelease.latestVersionName} est disponible.`,
+        data: { version: ghRelease.latestVersionName },
+      });
       const next = await checkForUpdate();
       if (next) {
         setUpdateHidden(false);
@@ -340,7 +394,7 @@ export default function App() {
     if (!newPost.trim() && postImages.length === 0) return;
     setPosting(true);
     try {
-      await addDoc(collection(db, "posts"), {
+      const ref = await addDoc(collection(db, "posts"), {
         userId: user.uid,
         content: newPost,
         images: postImages,
@@ -352,6 +406,15 @@ export default function App() {
       setNewPost("");
       setPostImages([]);
       showNotif("Publication ajoutée !");
+      notifyAll({
+        type: postType === "mission" ? "mission" : "post",
+        title: profile.name || "ElecBurkina",
+        body:
+          postType === "mission"
+            ? "Nouvelle mission publiée"
+            : "Nouvelle publication dans le fil",
+        data: { postId: ref.id },
+      });
     } catch (e) {
       showNotif("Publication impossible", "error");
     } finally {
@@ -373,6 +436,15 @@ export default function App() {
     const newComments = [...(post.comments || []), { userId: user.uid, text }];
     await updateDoc(doc(db, "posts", postId), { comments: newComments });
     setCommentInputs({ ...commentInputs, [postId]: "" });
+    if (post && post.userId !== user.uid) {
+      notifyUser({
+        toUid: post.userId,
+        type: "comment",
+        title: profile.name || "Nouveau commentaire",
+        body: text,
+        data: { postId },
+      });
+    }
   };
 
   const sendMessage = async () => {
@@ -562,6 +634,7 @@ export default function App() {
     { id: "feed", icon: Home, label: "Accueil" },
     { id: "membres", icon: Users, label: "Membres" },
     { id: "messages", icon: MessageCircle, label: "Messages" },
+    { id: "outils", icon: Wrench, label: "Outils" },
     ...(profile.role === "admin"
       ? [{ id: "admin", icon: ShieldCheck, label: "Admin" }]
       : []),
@@ -583,6 +656,7 @@ export default function App() {
         }}
       >
         {/* En-tête */}
+        {!activeTool && (
         <header
           style={{
             position: "sticky",
@@ -636,11 +710,16 @@ export default function App() {
             />
           </div>
         </header>
+        )}
 
         <main
           style={{
             flex: 1,
-            paddingBottom: activeTab === "messages" && chatWith ? 0 : 96,
+            paddingBottom: activeTool
+              ? 0
+              : activeTab === "messages" && chatWith
+                ? 0
+                : 96,
           }}
         >
           {/* ---------------- Fil ---------------- */}
@@ -1180,6 +1259,15 @@ export default function App() {
             </div>
           )}
 
+          {/* ---------------- Outils ---------------- */}
+          {activeTab === "outils" && !activeTool && (
+            <OutilsScreen onOpenTool={setActiveTool} />
+          )}
+
+          {activeTab === "outils" && activeTool === "dimzagre" && (
+            <DimZagre onClose={() => setActiveTool(null)} />
+          )}
+
           {/* ---------------- Admin ---------------- */}
           {activeTab === "admin" && profile.role === "admin" && (
             <div className="eb-fade" style={{ padding: "16px 14px 0" }}>
@@ -1371,7 +1459,7 @@ export default function App() {
         </main>
 
         {/* Barre d'onglets */}
-        {!(activeTab === "messages" && chatWith) && (
+        {!activeTool && !(activeTab === "messages" && chatWith) && (
         <nav
           style={{
             position: "fixed",
@@ -1399,6 +1487,7 @@ export default function App() {
                 onClick={() => {
                   setActiveTab(id);
                   setChatWith(null);
+                  setActiveTool(null);
                 }}
                 className="eb-btn"
                 style={{
@@ -1433,7 +1522,92 @@ export default function App() {
         currentUser={profile}
         onClose={() => setViewProfile(null)}
         onMessage={openChat}
+        onSave={saveProfile}
       />
+    </div>
+  );
+}
+
+/* ================================================================== */
+/* Écran Outils                                                        */
+/* ================================================================== */
+
+const OUTILS = [
+  {
+    id: "dimzagre",
+    icon: Sun,
+    titre: "Dimensionnement solaire",
+    texte: "Panneaux, batteries, régulateur, onduleur et devis imprimable.",
+  },
+];
+
+function OutilsScreen({ onOpenTool }) {
+  return (
+    <div className="eb-fade" style={{ padding: "16px 14px 0" }}>
+      <SectionTitle
+        action={
+          <Badge tone="neutral">
+            {OUTILS.length} outil{OUTILS.length > 1 ? "s" : ""}
+          </Badge>
+        }
+      >
+        Outils
+      </SectionTitle>
+
+      {OUTILS.map(({ id, icon: Icon, titre, texte }) => (
+        <Card
+          key={id}
+          hover
+          onClick={() => onOpenTool(id)}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+            padding: 14,
+            marginBottom: 10,
+            cursor: "pointer",
+          }}
+        >
+          <div
+            style={{
+              width: 46,
+              height: 46,
+              borderRadius: 14,
+              background: C.accentSoft,
+              border: `1px solid ${C.accentBorder}`,
+              display: "grid",
+              placeItems: "center",
+              color: C.accent,
+              flexShrink: 0,
+            }}
+          >
+            <Icon size={22} />
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ ...T.bodyStrong, color: C.text }}>{titre}</div>
+            <div style={{ ...T.caption, color: C.muted, marginTop: 2 }}>
+              {texte}
+            </div>
+          </div>
+          <ChevronRight size={17} style={{ color: C.faint }} />
+        </Card>
+      ))}
+
+      <Card
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 10,
+          padding: 14,
+          background: "transparent",
+          borderStyle: "dashed",
+        }}
+      >
+        <Wrench size={17} style={{ color: C.faint }} />
+        <div style={{ ...T.caption, color: C.faint }}>
+          D'autres outils seront ajoutés ici.
+        </div>
+      </Card>
     </div>
   );
 }
@@ -1644,10 +1818,57 @@ function PostCard({
 /* Fiche profil                                                        */
 /* ================================================================== */
 
-function ProfileSheet({ person, currentUser, onClose, onMessage }) {
+function ProfileSheet({ person, currentUser, onClose, onMessage, onSave }) {
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState({
+    name: "",
+    ville: "",
+    specialite: "",
+    bio: "",
+  });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const isSelf =
+    !!person &&
+    (person.id === currentUser.id || person.uid === currentUser.uid);
+
+  useEffect(() => {
+    if (!person) return;
+    setEditing(false);
+    setError("");
+    setForm({
+      name: person.name || "",
+      ville: person.ville || "",
+      specialite: person.specialite || "",
+      bio: person.bio || "",
+    });
+  }, [person]);
+
   if (!person) return null;
-  const isSelf = person.id === currentUser.id || person.uid === currentUser.uid;
   const role = person.role === "admin" ? "Administrateur" : "Électricien";
+
+  const enregistrer = async () => {
+    if (!form.name.trim()) {
+      setError("Le nom est obligatoire.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await onSave({
+        name: form.name.trim(),
+        ville: form.ville.trim(),
+        specialite: form.specialite.trim(),
+        bio: form.bio.trim(),
+      });
+      setEditing(false);
+    } catch (e) {
+      setError("Enregistrement impossible. Réessaie dans un instant.");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <Sheet open onClose={onClose}>
@@ -1658,132 +1879,266 @@ function ProfileSheet({ person, currentUser, onClose, onMessage }) {
           </IconButton>
         </div>
 
-        <div style={{ textAlign: "center", marginTop: -6 }}>
-          <div style={{ display: "inline-block" }}>
-            <Avatar name={person.name} size={78} ring />
+        {/* Bandeau de l'espace électricien */}
+        <div
+          style={{
+            position: "relative",
+            overflow: "hidden",
+            borderRadius: R.lg,
+            border: `1px solid ${C.border}`,
+            background:
+              "radial-gradient(120% 140% at 100% 0%, rgba(245,158,11,0.18), transparent 55%), linear-gradient(155deg, #1a2a45 0%, #0e1728 100%)",
+            padding: "18px 16px 20px",
+            textAlign: "center",
+          }}
+        >
+          <svg
+            width="150"
+            height="150"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+            style={{ position: "absolute", right: -28, top: -30, opacity: 0.07 }}
+          >
+            <polygon
+              points="15.1,3.1 7.5,14.1 11.6,14.1 9.2,20.9 16.5,10.6 12.2,10.6"
+              fill={C.accent}
+            />
+          </svg>
+          <div
+            style={{
+              ...T.overline,
+              color: C.accent,
+              marginBottom: 12,
+              position: "relative",
+            }}
+          >
+            {isSelf ? "Mon espace électricien" : "Profil du réseau"}
           </div>
-          <h2 style={{ ...T.h1, margin: "14px 0 6px" }}>{person.name}</h2>
+          <div style={{ display: "inline-block", position: "relative" }}>
+            <Avatar name={person.name} size={82} ring />
+          </div>
+          <h2 style={{ ...T.h1, margin: "14px 0 7px", position: "relative" }}>
+            {person.name}
+          </h2>
           <div
             style={{
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
               gap: 6,
+              position: "relative",
             }}
           >
-            <Badge tone={person.role === "admin" ? "accent" : "info"} icon={<ShieldCheck size={11} />}>
+            <Badge
+              tone={person.role === "admin" ? "accent" : "info"}
+              icon={<ShieldCheck size={11} />}
+            >
               {role}
             </Badge>
             {person.approved === false && <Badge tone="danger">En attente</Badge>}
           </div>
         </div>
 
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "1fr 1fr",
-            gap: 8,
-            margin: "20px 0 4px",
-          }}
-        >
-          <div
-            style={{
-              background: C.bg,
-              border: `1px solid ${C.border}`,
-              borderRadius: R.md,
-              padding: "11px 12px",
-            }}
-          >
+        {editing ? (
+          <div style={{ marginTop: 18 }}>
+            <div style={{ ...T.overline, color: C.muted, marginBottom: 12 }}>
+              Modifier mes informations
+            </div>
+            <Field
+              label="Nom complet"
+              icon={<User size={16} />}
+              placeholder="Ex. Ouédraogo Issa"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              style={{ marginBottom: 12 }}
+              inputStyle={{ height: 44 }}
+            />
+            <Field
+              label="Ville"
+              icon={<MapPin size={16} />}
+              placeholder="Ouagadougou"
+              value={form.ville}
+              onChange={(e) => setForm({ ...form, ville: e.target.value })}
+              style={{ marginBottom: 12 }}
+              inputStyle={{ height: 44 }}
+            />
+            <Field
+              label="Spécialité"
+              icon={<Briefcase size={16} />}
+              placeholder="Installation, dépannage…"
+              value={form.specialite}
+              onChange={(e) => setForm({ ...form, specialite: e.target.value })}
+              style={{ marginBottom: 12 }}
+              inputStyle={{ height: 44 }}
+            />
+            <TextArea
+              label="Présentation"
+              placeholder="Décris ton activité, tes services, ton expérience…"
+              value={form.bio}
+              onChange={(e) => setForm({ ...form, bio: e.target.value })}
+              inputStyle={{ minHeight: 90 }}
+            />
+            {error && (
+              <div style={{ ...T.caption, color: C.danger, marginTop: 8 }}>
+                {error}
+              </div>
+            )}
+            <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
+              <Button
+                variant="secondary"
+                full
+                disabled={saving}
+                onClick={() => {
+                  setEditing(false);
+                  setError("");
+                }}
+              >
+                Annuler
+              </Button>
+              <Button full loading={saving} onClick={enregistrer}>
+                Enregistrer
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <>
             <div
               style={{
-                ...T.caption,
-                color: C.faint,
-                display: "flex",
-                alignItems: "center",
-                gap: 5,
-                marginBottom: 3,
+                display: "grid",
+                gridTemplateColumns: "1fr 1fr",
+                gap: 8,
+                margin: "16px 0 4px",
               }}
             >
-              <MapPin size={11} /> Ville
+              <div
+                style={{
+                  background: C.bg,
+                  border: `1px solid ${C.border}`,
+                  borderRadius: R.md,
+                  padding: "11px 12px",
+                }}
+              >
+                <div
+                  style={{
+                    ...T.caption,
+                    color: C.faint,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 5,
+                    marginBottom: 3,
+                  }}
+                >
+                  <MapPin size={11} /> Ville
+                </div>
+                <div style={{ ...T.smallStrong, color: C.text }}>
+                  {person.ville || "Non renseignée"}
+                </div>
+              </div>
+              <div
+                style={{
+                  background: C.bg,
+                  border: `1px solid ${C.border}`,
+                  borderRadius: R.md,
+                  padding: "11px 12px",
+                }}
+              >
+                <div
+                  style={{
+                    ...T.caption,
+                    color: C.faint,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 5,
+                    marginBottom: 3,
+                  }}
+                >
+                  <Briefcase size={11} /> Spécialité
+                </div>
+                <div style={{ ...T.smallStrong, color: C.text }}>
+                  {person.specialite || "Électricité générale"}
+                </div>
+              </div>
             </div>
-            <div style={{ ...T.smallStrong, color: C.text }}>
-              {person.ville || "Non renseignée"}
-            </div>
-          </div>
-          <div
-            style={{
-              background: C.bg,
-              border: `1px solid ${C.border}`,
-              borderRadius: R.md,
-              padding: "11px 12px",
-            }}
-          >
-            <div
-              style={{
-                ...T.caption,
-                color: C.faint,
-                display: "flex",
-                alignItems: "center",
-                gap: 5,
-                marginBottom: 3,
-              }}
-            >
-              <Briefcase size={11} /> Spécialité
-            </div>
-            <div style={{ ...T.smallStrong, color: C.text }}>
-              {person.specialite || "Électricité générale"}
-            </div>
-          </div>
-        </div>
 
-        {person.bio ? (
-          <p style={{ ...T.small, color: C.muted, margin: "14px 0 0" }}>{person.bio}</p>
-        ) : null}
+            {person.bio ? (
+              <p style={{ ...T.small, color: C.muted, margin: "14px 0 0" }}>
+                {person.bio}
+              </p>
+            ) : isSelf ? (
+              <p style={{ ...T.caption, color: C.faint, margin: "14px 0 0" }}>
+                Ajoute une présentation pour te faire connaître des autres membres.
+              </p>
+            ) : null}
 
-        {person.email && (
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              marginTop: 14,
-              padding: "10px 12px",
-              background: C.bg,
-              border: `1px solid ${C.border}`,
-              borderRadius: R.md,
-              ...T.small,
-              color: C.muted,
-              overflow: "hidden",
-            }}
-          >
-            <Mail size={14} style={{ flexShrink: 0 }} />
-            <span
-              style={{
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {person.email}
-            </span>
-          </div>
+            {person.email && (
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  marginTop: 14,
+                  padding: "10px 12px",
+                  background: C.bg,
+                  border: `1px solid ${C.border}`,
+                  borderRadius: R.md,
+                  ...T.small,
+                  color: C.muted,
+                  overflow: "hidden",
+                }}
+              >
+                <Mail size={14} style={{ flexShrink: 0 }} />
+                <span
+                  style={{
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {person.email}
+                </span>
+              </div>
+            )}
+
+            {isSelf ? (
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                  marginTop: 20,
+                }}
+              >
+                <Button
+                  full
+                  icon={<Pencil size={16} />}
+                  onClick={() => setEditing(true)}
+                >
+                  Modifier mon profil
+                </Button>
+                <Button variant="ghost" full onClick={onClose}>
+                  Fermer
+                </Button>
+              </div>
+            ) : (
+              <div style={{ display: "flex", gap: 8, marginTop: 20 }}>
+                <Button
+                  full
+                  icon={<MessageCircle size={16} />}
+                  onClick={() => onMessage(person)}
+                >
+                  Envoyer un message
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={onClose}
+                  style={{ width: 110 }}
+                >
+                  Fermer
+                </Button>
+              </div>
+            )}
+          </>
         )}
-
-        <div style={{ display: "flex", gap: 8, marginTop: 20 }}>
-          {!isSelf && (
-            <Button full icon={<MessageCircle size={16} />} onClick={() => onMessage(person)}>
-              Envoyer un message
-            </Button>
-          )}
-          <Button
-            variant="secondary"
-            full={isSelf}
-            onClick={onClose}
-            style={isSelf ? undefined : { width: 110 }}
-          >
-            Fermer
-          </Button>
-        </div>
       </div>
     </Sheet>
   );

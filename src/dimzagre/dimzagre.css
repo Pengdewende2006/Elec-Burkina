@@ -1,0 +1,75 @@
+/* ==================================================================
+   DimZagre — styles complémentaires
+   L'essentiel du style est inline (comme le reste de l'application).
+   Ce fichier ne gère que le défilement horizontal et l'impression.
+   ================================================================== */
+
+.dz-scroll-x {
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+
+.dz-scroll-x::-webkit-scrollbar {
+  height: 6px;
+}
+
+.dz-scroll-x::-webkit-scrollbar-thumb {
+  background: #1d2b44;
+  border-radius: 999px;
+}
+
+/* Sur les très petits écrans, l'aperçu du devis masque la colonne
+   « prix unitaire » pour rester lisible. L'impression la conserve. */
+@media screen and (max-width: 380px) {
+  .dz-quote-paper {
+    padding: 14px 10px !important;
+  }
+
+  .dz-quote-paper .dz-col-pu {
+    display: none;
+  }
+}
+
+/* La copie destinée à l'impression n'existe pas à l'écran. */
+.dz-print-root {
+  display: none;
+}
+
+@media print {
+  /* On n'imprime que le devis : le reste de l'application disparaît,
+     uniquement quand DimZagre est monté (classe ajoutée sur <body>). */
+  body {
+    background: #ffffff !important;
+  }
+
+  body.dz-active > #root {
+    display: none !important;
+  }
+
+  body.dz-active .dz-print-root {
+    display: block !important;
+    background: #ffffff !important;
+  }
+
+  .dz-print-paper {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+
+  .dz-print-paper table {
+    page-break-inside: auto;
+  }
+
+  .dz-print-paper tr {
+    page-break-inside: avoid;
+  }
+
+  @page {
+    margin: 12mm;
+  }
+}
