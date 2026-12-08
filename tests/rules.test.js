@@ -456,6 +456,163 @@ test("une inscription qui s'auto-approuve est refusée", async () => {
   );
 });
 
+/* ---------------------------------- Avis ---------------------------------- */
+
+test("un membre peut laisser un avis à un autre membre", async () => {
+  await assertSucceeds(
+    setDoc(doc(dbFor("bob"), "users", "alice", "avis", "bob"), {
+      from: "bob",
+      fromName: "Bob",
+      note: 5,
+      texte: "Excellent travail",
+      createdAt: serverTimestamp(),
+    })
+  );
+});
+
+test("on ne peut pas se donner un avis à soi-même", async () => {
+  await assertFails(
+    setDoc(doc(dbFor("alice"), "users", "alice", "avis", "alice"), {
+      from: "alice",
+      fromName: "Alice",
+      note: 5,
+      texte: "Génial",
+      createdAt: serverTimestamp(),
+    })
+  );
+});
+
+test("une note hors de 1 à 5 est refusée", async () => {
+  await assertFails(
+    setDoc(doc(dbFor("bob"), "users", "alice", "avis", "bob"), {
+      from: "bob",
+      fromName: "Bob",
+      note: 6,
+      texte: "",
+      createdAt: serverTimestamp(),
+    })
+  );
+});
+
+test("on ne peut pas écrire un avis sous l'identité d'un autre", async () => {
+  await assertFails(
+    setDoc(doc(dbFor("bob"), "users", "alice", "avis", "carol"), {
+      from: "carol",
+      fromName: "Carol",
+      note: 1,
+      texte: "",
+      createdAt: serverTimestamp(),
+    })
+  );
+});
+
+test("l'auteur peut modifier puis supprimer son avis", async () => {
+  await assertSucceeds(
+    setDoc(doc(dbFor("bob"), "users", "alice", "avis", "bob"), {
+      from: "bob",
+      fromName: "Bob",
+      note: 4,
+      texte: "",
+      createdAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    updateDoc(doc(dbFor("bob"), "users", "alice", "avis", "bob"), {
+      note: 5,
+      texte: "Très bien",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    deleteDoc(doc(dbFor("bob"), "users", "alice", "avis", "bob"))
+  );
+});
+
+test("un tiers ne peut pas supprimer l'avis d'un autre", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "users", "alice", "avis", "bob"), {
+      from: "bob",
+      fromName: "Bob",
+      note: 4,
+      texte: "",
+      createdAt: new Date(),
+    });
+  });
+  await assertFails(
+    deleteDoc(doc(dbFor("carol"), "users", "alice", "avis", "bob"))
+  );
+});
+
+/* ------------------------ Historique des notifications ------------------------ */
+
+test("un membre ne peut pas créer une notification depuis le client", async () => {
+  await assertFails(
+    setDoc(doc(dbFor("alice"), "users", "alice", "notifications", "n1"), {
+      type: "post",
+      title: "Faux",
+      body: "",
+      data: {},
+      createdAt: serverTimestamp(),
+      read: false,
+    })
+  );
+});
+
+test("un membre lit et marque comme lue sa propre notification", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "users", "alice", "notifications", "n1"), {
+      type: "post",
+      title: "Nouvelle publication",
+      body: "",
+      data: {},
+      createdAt: new Date(),
+      read: false,
+    });
+  });
+  await assertSucceeds(
+    getDoc(doc(dbFor("alice"), "users", "alice", "notifications", "n1"))
+  );
+  await assertSucceeds(
+    updateDoc(doc(dbFor("alice"), "users", "alice", "notifications", "n1"), {
+      read: true,
+    })
+  );
+});
+
+test("un membre ne peut pas lire les notifications d'un autre", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "users", "alice", "notifications", "n1"), {
+      type: "post",
+      title: "Nouvelle publication",
+      body: "",
+      data: {},
+      createdAt: new Date(),
+      read: false,
+    });
+  });
+  await assertFails(
+    getDoc(doc(dbFor("bob"), "users", "alice", "notifications", "n1"))
+  );
+});
+
+test("on ne peut pas réécrire le contenu d'une notification", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "users", "alice", "notifications", "n1"), {
+      type: "post",
+      title: "Nouvelle publication",
+      body: "",
+      data: {},
+      createdAt: new Date(),
+      read: false,
+    });
+  });
+  await assertFails(
+    updateDoc(doc(dbFor("alice"), "users", "alice", "notifications", "n1"), {
+      title: "Faux",
+    })
+  );
+});
+
 /* ------------------------- Candidatures aux missions ------------------------- */
 
 test("un membre peut postuler à une mission", async () => {

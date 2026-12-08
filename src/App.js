@@ -22,7 +22,8 @@ import {
   serverTimestamp,
   setDoc,
   getDoc,
-  deleteField
+  deleteField,
+  deleteDoc
 } from "firebase/firestore";
 import {
   Home,
@@ -60,7 +61,9 @@ import {
   BadgeCheck,
   XCircle,
   Plus,
-  Trash2
+  Trash2,
+  Bell,
+  Star
 } from "lucide-react";
 import { initPush, notifyUser, notifyAll } from "./push";
 import { compressImage } from "./images";
@@ -147,6 +150,10 @@ export default function App() {
   const [chatLimit, setChatLimit] = useState(50);
   const [responsableOpen, setResponsableOpen] = useState(false);
   const [responsableEdit, setResponsableEdit] = useState(null);
+  const [filtreVille, setFiltreVille] = useState("");
+  const [filtreSpecialite, setFiltreSpecialite] = useState("");
+  const [notifications, setNotifications] = useState([]);
+  const [notifsOpen, setNotifsOpen] = useState(false);
   const fileRef = useRef();
   const showNotifRef = useRef(null);
   const chatEndRef = useRef(null);
@@ -268,6 +275,25 @@ export default function App() {
       collection(db, "users"),
       (snap) => setUsers(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
       (e) => console.log("users:", e.code)
+    );
+    return () => unsub();
+  }, [user]);
+
+  // Historique des notifications de l'utilisateur (sous-collection personnelle).
+  useEffect(() => {
+    if (!user) {
+      setNotifications([]);
+      return;
+    }
+    const q = query(
+      collection(db, "users", user.uid, "notifications"),
+      orderBy("createdAt", "desc"),
+      limit(50)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => setNotifications(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
+      (e) => console.log("notifications:", e.code)
     );
     return () => unsub();
   }, [user]);
@@ -711,6 +737,48 @@ export default function App() {
     setActiveTab("messages");
   };
 
+  const marquerNotifsLues = async () => {
+    const aLire = notifications.filter(n => !n.read);
+    if (!aLire.length) return;
+    await Promise.all(
+      aLire.map(n =>
+        updateDoc(doc(db, "users", user.uid, "notifications", n.id), {
+          read: true,
+        }).catch(() => {})
+      )
+    );
+  };
+
+  const ouvrirNotification = (n) => {
+    if (!n) return;
+    if (!n.read) {
+      updateDoc(doc(db, "users", user.uid, "notifications", n.id), {
+        read: true,
+      }).catch(() => {});
+    }
+    setNotifsOpen(false);
+    const route = n.data?.route || n.type;
+    if (route === "messages" || n.type === "message") {
+      setActiveTab("messages");
+      const autre = users.find(u => u.id === n.data?.fromUid);
+      if (autre) setChatWith(autre);
+      return;
+    }
+    if (route === "admin" && profile.role === "admin") {
+      setActiveTab("admin");
+      return;
+    }
+    if (route === "outils") {
+      setActiveTab("outils");
+      return;
+    }
+    if (route === "profile" || n.type === "approval" || n.type === "review") {
+      setViewProfile(profile);
+      return;
+    }
+    setActiveTab("feed");
+  };
+
   const updateModal = updateInfo && !updateHidden ? (
     <UpdateModal
       info={updateInfo}
@@ -856,9 +924,28 @@ export default function App() {
   const pendingProfiles = users.filter(u => u.pendingProfile);
   const responsables = users.filter(u => u.responsable);
   const approvedUsers = users.filter(u => u.approved && u.id !== user.uid);
+  const villes = Array.from(
+    new Set(
+      users
+        .filter(u => u.approved && u.ville)
+        .map(u => u.ville.trim())
+        .filter(Boolean)
+    )
+  ).sort((a, b) => a.localeCompare(b, "fr"));
+  const specialites = Array.from(
+    new Set(
+      users
+        .filter(u => u.approved && u.specialite)
+        .map(u => u.specialite.trim())
+        .filter(Boolean)
+    )
+  ).sort((a, b) => a.localeCompare(b, "fr"));
+  const nonLues = notifications.filter(n => !n.read).length;
   const members = users.filter(
     (u) =>
       u.approved &&
+      (!filtreVille || (u.ville || "").trim() === filtreVille) &&
+      (!filtreSpecialite || (u.specialite || "").trim() === filtreSpecialite) &&
       (!search.trim() ||
         [u.name, u.ville, u.specialite]
           .filter(Boolean)
@@ -916,6 +1003,50 @@ export default function App() {
             <Wordmark />
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <button
+              onClick={() => {
+                setNotifsOpen(true);
+                marquerNotifsLues();
+              }}
+              className="eb-btn"
+              aria-label="Notifications"
+              style={{
+                position: "relative",
+                width: 36,
+                height: 36,
+                display: "grid",
+                placeItems: "center",
+                borderRadius: "50%",
+                background: C.surfaceAlt,
+                border: `1px solid ${C.border}`,
+                color: C.textSoft,
+                cursor: "pointer",
+              }}
+            >
+              <Bell size={17} />
+              {nonLues > 0 && (
+                <span
+                  style={{
+                    position: "absolute",
+                    top: -3,
+                    right: -3,
+                    minWidth: 16,
+                    height: 16,
+                    padding: "0 4px",
+                    borderRadius: 999,
+                    background: C.danger,
+                    color: "#fff",
+                    fontSize: 9.5,
+                    fontWeight: 700,
+                    display: "grid",
+                    placeItems: "center",
+                    border: `2px solid ${C.bg}`,
+                  }}
+                >
+                  {nonLues > 9 ? "9+" : nonLues}
+                </span>
+              )}
+            </button>
             {profile.role === "admin" && pendingUsers.length > 0 && (
               <button
                 onClick={() => setActiveTab("admin")}
@@ -1227,8 +1358,8 @@ export default function App() {
               <SectionTitle
                 action={
                   <Badge tone="neutral">
-                    {members.filter(u => u.approved).length} membre
-                    {members.filter(u => u.approved).length > 1 ? "s" : ""}
+                    {members.length} membre
+                    {members.length > 1 ? "s" : ""}
                   </Badge>
                 }
               >
@@ -1240,20 +1371,92 @@ export default function App() {
                 placeholder="Rechercher un électricien, une ville…"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
-                style={{ marginBottom: 14 }}
+                style={{ marginBottom: 10 }}
                 inputStyle={{ height: 42 }}
               />
 
-              {members.filter(u => u.approved).length === 0 ? (
+              <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
+                <select
+                  value={filtreVille}
+                  onChange={e => setFiltreVille(e.target.value)}
+                  aria-label="Filtrer par ville"
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    height: 40,
+                    borderRadius: R.md,
+                    border: `1px solid ${C.border}`,
+                    background: C.surfaceAlt,
+                    color: C.text,
+                    padding: "0 10px",
+                    fontFamily: "'Inter', system-ui, sans-serif",
+                    fontSize: 12.5,
+                  }}
+                >
+                  <option value="">Toutes les villes</option>
+                  {villes.map(v => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={filtreSpecialite}
+                  onChange={e => setFiltreSpecialite(e.target.value)}
+                  aria-label="Filtrer par spécialité"
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    height: 40,
+                    borderRadius: R.md,
+                    border: `1px solid ${C.border}`,
+                    background: C.surfaceAlt,
+                    color: C.text,
+                    padding: "0 10px",
+                    fontFamily: "'Inter', system-ui, sans-serif",
+                    fontSize: 12.5,
+                  }}
+                >
+                  <option value="">Toutes les spécialités</option>
+                  {specialites.map(s => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {(filtreVille || filtreSpecialite || search) && (
+                <button
+                  onClick={() => {
+                    setFiltreVille("");
+                    setFiltreSpecialite("");
+                    setSearch("");
+                  }}
+                  className="eb-btn"
+                  style={{
+                    marginBottom: 12,
+                    padding: "6px 12px",
+                    borderRadius: R.pill,
+                    background: "transparent",
+                    border: `1px solid ${C.border}`,
+                    color: C.muted,
+                    ...T.caption,
+                    cursor: "pointer",
+                  }}
+                >
+                  Réinitialiser les filtres
+                </button>
+              )}
+
+              {members.length === 0 ? (
                 <EmptyState
                   icon={<Users size={22} />}
                   title="Aucun membre trouvé"
                   text="Essaie un autre nom, une autre ville ou une autre spécialité."
                 />
               ) : (
-                members
-                  .filter(u => u.approved)
-                  .map(u => (
+                members.map(u => (
                     <Card
                       key={u.id}
                       hover
@@ -2028,6 +2231,16 @@ export default function App() {
           }}
           onSave={saveResponsable}
           onRemove={removeResponsable}
+        />
+      )}
+
+      {notifsOpen && (
+        <NotificationsSheet
+          items={notifications}
+          nonLues={nonLues}
+          onClose={() => setNotifsOpen(false)}
+          onOpen={ouvrirNotification}
+          onMarkAll={marquerNotifsLues}
         />
       )}
     </div>
@@ -2869,6 +3082,14 @@ function ProfileSheet({
               </div>
             )}
 
+            <AvisSection
+              key={person.id || person.uid || "moi"}
+              cible={person}
+              moi={currentUser}
+              currentUid={currentUid}
+              isAdmin={isAdmin}
+            />
+
             {isSelf ? (
               <div
                 style={{
@@ -3004,6 +3225,285 @@ function ProfileSheet({
         )}
       </div>
     </Sheet>
+  );
+}
+
+/* ================================================================== */
+/* Avis et notes entre électriciens                                    */
+/* ================================================================== */
+
+function Etoiles({ note, size = 16, onChange }) {
+  return (
+    <div style={{ display: "inline-flex", gap: 2 }}>
+      {[1, 2, 3, 4, 5].map(n => {
+        const actif = n <= note;
+        if (onChange) {
+          return (
+            <button
+              key={n}
+              onClick={() => onChange(n)}
+              aria-label={`${n} étoile${n > 1 ? "s" : ""}`}
+              className="eb-btn"
+              style={{
+                background: "transparent",
+                border: "none",
+                padding: 0,
+                cursor: "pointer",
+                lineHeight: 0,
+              }}
+            >
+              <Star
+                size={size}
+                fill={actif ? C.accent : "none"}
+                color={actif ? C.accent : C.faint}
+              />
+            </button>
+          );
+        }
+        return (
+          <Star
+            key={n}
+            size={size}
+            fill={actif ? C.accent : "none"}
+            color={actif ? C.accent : C.faint}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+function AvisSection({ cible, moi, currentUid, isAdmin }) {
+  const cibleId = cible?.id || cible?.uid;
+  const isSelf = !!currentUid && cibleId === currentUid;
+  const [avis, setAvis] = useState([]);
+  const [note, setNote] = useState(0);
+  const [texte, setTexte] = useState("");
+  const [ouvert, setOuvert] = useState(false);
+  const [envoi, setEnvoi] = useState(false);
+  const [erreur, setErreur] = useState("");
+
+  useEffect(() => {
+    if (!cibleId) return;
+    const q = query(
+      collection(db, "users", cibleId, "avis"),
+      orderBy("createdAt", "desc"),
+      limit(50)
+    );
+    const unsub = onSnapshot(
+      q,
+      snap => setAvis(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
+      e => console.log("avis:", e.code)
+    );
+    return () => unsub();
+  }, [cibleId]);
+
+  const monAvis = avis.find(a => a.id === currentUid);
+
+  useEffect(() => {
+    if (monAvis) {
+      setNote(monAvis.note || 0);
+      setTexte(monAvis.texte || "");
+    }
+  }, [monAvis]);
+
+  const moyenne = avis.length
+    ? avis.reduce((somme, a) => somme + (a.note || 0), 0) / avis.length
+    : 0;
+
+  const enregistrer = async () => {
+    if (!note) {
+      setErreur("Choisis une note de 1 à 5 étoiles.");
+      return;
+    }
+    setEnvoi(true);
+    setErreur("");
+    try {
+      const ref = doc(db, "users", cibleId, "avis", currentUid);
+      if (monAvis) {
+        await updateDoc(ref, {
+          note,
+          texte: texte.trim(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(ref, {
+          from: currentUid,
+          fromName: moi?.name || "Membre",
+          note,
+          texte: texte.trim(),
+          createdAt: serverTimestamp(),
+        });
+        notifyUser({
+          toUid: cibleId,
+          type: "review",
+          title: "Nouvel avis",
+          body: `${moi?.name || "Un membre"} t'a laissé ${note} étoile${
+            note > 1 ? "s" : ""
+          }.`,
+          data: { route: "profile" },
+        });
+      }
+      setOuvert(false);
+    } catch (e) {
+      setErreur("Enregistrement impossible. Réessaie.");
+    } finally {
+      setEnvoi(false);
+    }
+  };
+
+  const supprimer = async (a) => {
+    try {
+      await deleteDoc(doc(db, "users", cibleId, "avis", a.id));
+    } catch (e) {
+      console.log("avis delete:", e.code);
+    }
+  };
+
+  return (
+    <div style={{ marginTop: 16 }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+        }}
+      >
+        <div style={{ ...T.overline, color: C.muted }}>Avis du réseau</div>
+        {avis.length > 0 && (
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+            <Etoiles note={Math.round(moyenne)} size={13} />
+            <span style={{ ...T.caption, color: C.textSoft }}>
+              {moyenne.toFixed(1)} ({avis.length})
+            </span>
+          </div>
+        )}
+      </div>
+
+      {avis.length === 0 && (
+        <div style={{ ...T.caption, color: C.faint, marginTop: 6 }}>
+          {isSelf
+            ? "Aucun avis reçu pour le moment."
+            : "Aucun avis pour le moment. Sois le premier à en laisser un."}
+        </div>
+      )}
+
+      {avis.length > 0 && (
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 6,
+            marginTop: 8,
+          }}
+        >
+          {avis.map(a => (
+            <div
+              key={a.id}
+              style={{
+                background: C.bg,
+                border: `1px solid ${C.border}`,
+                borderRadius: R.sm,
+                padding: "8px 11px",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                }}
+              >
+                <span style={{ ...T.smallStrong, color: C.accent }}>
+                  {a.fromName || "Membre"}
+                </span>
+                <Etoiles note={a.note || 0} size={11} />
+              </div>
+              {a.texte ? (
+                <div style={{ ...T.small, color: C.textSoft, marginTop: 3 }}>
+                  {a.texte}
+                </div>
+              ) : null}
+              {(a.id === currentUid || isAdmin) && (
+                <button
+                  onClick={() => supprimer(a)}
+                  className="eb-btn"
+                  style={{
+                    marginTop: 5,
+                    background: "transparent",
+                    border: "none",
+                    color: C.faint,
+                    ...T.caption,
+                    cursor: "pointer",
+                    padding: 0,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                  }}
+                >
+                  <Trash2 size={12} /> Supprimer
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {!isSelf && (
+        <div style={{ marginTop: 10 }}>
+          {ouvert ? (
+            <div
+              style={{
+                background: C.bg,
+                border: `1px solid ${C.border}`,
+                borderRadius: R.md,
+                padding: 12,
+              }}
+            >
+              <div style={{ ...T.caption, color: C.muted, marginBottom: 6 }}>
+                Ta note
+              </div>
+              <Etoiles note={note} size={24} onChange={setNote} />
+              <div style={{ marginTop: 10 }}>
+                <TextArea
+                  placeholder="Un commentaire ? (optionnel)"
+                  value={texte}
+                  onChange={e => setTexte(e.target.value)}
+                  inputStyle={{ minHeight: 64 }}
+                />
+              </div>
+              {erreur && (
+                <div style={{ ...T.caption, color: C.danger, marginTop: 6 }}>
+                  {erreur}
+                </div>
+              )}
+              <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                <Button variant="secondary" full onClick={() => setOuvert(false)}>
+                  Annuler
+                </Button>
+                <Button full loading={envoi} onClick={enregistrer}>
+                  {monAvis ? "Modifier" : "Publier"}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <Button
+              variant="outline"
+              full
+              icon={<Star size={15} />}
+              onClick={() => {
+                setOuvert(true);
+                setErreur("");
+              }}
+            >
+              {monAvis ? "Modifier mon avis" : "Laisser un avis"}
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -3180,6 +3680,169 @@ function ResponsableSheet({ members, initial, selectedId, onClose, onSave, onRem
               </Button>
             )}
           </>
+        )}
+      </div>
+    </Sheet>
+  );
+}
+
+/* ================================================================== */
+/* Historique des notifications                                        */
+/* ================================================================== */
+
+const ICONES_NOTIF = {
+  message: MessageCircle,
+  comment: MessageSquare,
+  approval: UserCheck,
+  review: Star,
+  post: Megaphone,
+  mission: Megaphone,
+  update: Download,
+};
+
+function NotificationsSheet({ items, nonLues, onClose, onOpen, onMarkAll }) {
+  return (
+    <Sheet open onClose={onClose}>
+      <div style={{ padding: "6px 18px 18px" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+          }}
+        >
+          <div>
+            <div style={{ ...T.overline, color: C.accent, marginBottom: 2 }}>
+              Activité
+            </div>
+            <h2 style={{ ...T.h1, margin: 0, fontSize: 22 }}>Notifications</h2>
+          </div>
+          <IconButton label="Fermer" onClick={onClose}>
+            <X size={18} />
+          </IconButton>
+        </div>
+
+        {nonLues > 0 && (
+          <button
+            onClick={onMarkAll}
+            className="eb-btn"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 5,
+              marginTop: 12,
+              padding: "6px 11px",
+              borderRadius: R.pill,
+              background: "transparent",
+              border: `1px solid ${C.border}`,
+              color: C.muted,
+              ...T.caption,
+              cursor: "pointer",
+            }}
+          >
+            <CheckCircle2 size={13} /> Tout marquer comme lu ({nonLues})
+          </button>
+        )}
+
+        {items.length === 0 ? (
+          <EmptyState
+            icon={<Bell size={22} />}
+            title="Aucune notification"
+            text="Les messages, avis, validations et nouveautés apparaîtront ici."
+          />
+        ) : (
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 6,
+              marginTop: 12,
+            }}
+          >
+            {items.map(n => {
+              const Icone = ICONES_NOTIF[n.type] || Bell;
+              return (
+                <button
+                  key={n.id}
+                  onClick={() => onOpen(n)}
+                  className="eb-btn"
+                  style={{
+                    display: "flex",
+                    alignItems: "flex-start",
+                    gap: 10,
+                    textAlign: "left",
+                    padding: "11px 12px",
+                    borderRadius: R.md,
+                    background: n.read ? "transparent" : C.accentSoft,
+                    border: `1px solid ${n.read ? C.border : C.accentBorder}`,
+                    cursor: "pointer",
+                  }}
+                >
+                  <span
+                    style={{
+                      width: 30,
+                      height: 30,
+                      borderRadius: 9,
+                      background: C.bg,
+                      border: `1px solid ${C.border}`,
+                      display: "grid",
+                      placeItems: "center",
+                      color: C.accent,
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Icone size={15} />
+                  </span>
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <span
+                      style={{
+                        display: "block",
+                        ...T.smallStrong,
+                        color: C.text,
+                      }}
+                    >
+                      {n.title}
+                    </span>
+                    {n.body && (
+                      <span
+                        style={{
+                          display: "block",
+                          ...T.caption,
+                          color: C.muted,
+                          marginTop: 2,
+                        }}
+                      >
+                        {n.body}
+                      </span>
+                    )}
+                    <span
+                      style={{
+                        display: "block",
+                        ...T.caption,
+                        color: C.faint,
+                        marginTop: 3,
+                      }}
+                    >
+                      {timeAgo(n.createdAt) || "à l'instant"}
+                    </span>
+                  </span>
+                  {!n.read && (
+                    <span
+                      style={{
+                        width: 7,
+                        height: 7,
+                        borderRadius: "50%",
+                        background: C.accent,
+                        marginTop: 5,
+                        flexShrink: 0,
+                      }}
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
         )}
       </div>
     </Sheet>

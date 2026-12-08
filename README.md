@@ -12,6 +12,14 @@ Application pour électricien
 - **Badge vérifié** : l'administrateur peut vérifier un membre.
 - **Candidatures aux missions** : chaque mission accepte des candidatures
   (`posts/{postId}/candidatures`) ; l'auteur et l'administrateur voient la liste.
+- **Avis et notes** : chaque membre peut noter un autre membre (1 à 5 étoiles,
+  un avis par auteur) avec un commentaire (`users/{uid}/avis`). La moyenne et
+  les avis sont affichés sur le profil.
+- **Historique des notifications** : les notifications push sont aussi
+  enregistrées dans `users/{uid}/notifications` et consultables via la cloche
+  de l'en-tête (compteur non-lus, marquage lu).
+- **Filtres annuaire** : les membres se filtrent par ville et par spécialité en
+  plus de la recherche texte.
 
 ## Tests des règles Firestore
 

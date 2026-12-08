@@ -5,6 +5,7 @@
 // Types acceptés :
 //   message   → message privé (vérifie qu'une conversation existe)
 //   comment   → commentaire sur une publication (notifie l'auteur)
+//   review    → nouvel avis sur un profil (notifie la personne notée)
 //   approval  → compte approuvé (admin uniquement)
 //   post      → nouvelle publication (tous les membres)
 //   mission   → nouvelle mission (tous les membres)
@@ -18,6 +19,7 @@ const MAX_BATCH = 500;
 const ROUTES = {
   message: "messages",
   comment: "feed",
+  review: "profile",
   post: "feed",
   mission: "feed",
   approval: "profile",
@@ -40,6 +42,36 @@ function parPaquets(tableau, taille) {
     paquets.push(tableau.slice(i, i + taille));
   }
   return paquets;
+}
+
+// Écrit une copie de la notification dans l'historique personnel de chaque
+// destinataire (users/{uid}/notifications). Les écritures sont faites par
+// lots : Firestore accepte 500 opérations par batch.
+async function enregistrerHistorique(db, destinataires, notification) {
+  const uids = [...new Set(destinataires.filter(Boolean))];
+  for (const lot of parPaquets(uids, 400)) {
+    const batch = db.batch();
+    for (const uid of lot) {
+      const ref = db
+        .collection("users")
+        .doc(uid)
+        .collection("notifications")
+        .doc();
+      batch.set(ref, {
+        type: notification.type,
+        title: notification.title,
+        body: notification.body,
+        data: notification.data,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        read: false,
+      });
+    }
+    try {
+      await batch.commit();
+    } catch (e) {
+      console.log("historique notifications:", e.code || e.message);
+    }
+  }
 }
 
 // Envoie le message à une liste de tokens et supprime les tokens invalides.
@@ -174,9 +206,11 @@ module.exports = async function handler(req, res) {
       const usersSnap = await db.collection("users").get();
       const proprietaires = new Map();
       const tokens = [];
+      const destinataires = [];
 
       usersSnap.forEach((doc) => {
         if (doc.id === callerUid) return;
+        destinataires.push(doc.id);
         const liste = (doc.data() || {}).fcmTokens || [];
         liste.forEach((token) => {
           if (typeof token === "string" && !proprietaires.has(token)) {
@@ -184,6 +218,13 @@ module.exports = async function handler(req, res) {
             tokens.push(token);
           }
         });
+      });
+
+      await enregistrerHistorique(db, destinataires, {
+        type,
+        title: message.notification.title,
+        body: message.notification.body,
+        data: payloadData,
       });
 
       if (!tokens.length) return res.json({ sent: 0, reason: "aucun token" });
@@ -215,9 +256,27 @@ module.exports = async function handler(req, res) {
       if (post.data().userId !== toUid) {
         return res.status(403).json({ error: "Destinataire incorrect" });
       }
+    } else if (type === "review") {
+      // Avis laissé sur un profil : l'avis doit exister et venir de l'appelant.
+      const avis = await db
+        .collection("users")
+        .doc(toUid)
+        .collection("avis")
+        .doc(callerUid)
+        .get();
+      if (!avis.exists) {
+        return res.status(403).json({ error: "Avis introuvable" });
+      }
     } else {
       return res.status(400).json({ error: "Type non autorisé pour un destinataire unique" });
     }
+
+    await enregistrerHistorique(db, [toUid], {
+      type,
+      title: message.notification.title,
+      body: message.notification.body,
+      data: payloadData,
+    });
 
     const userRef = db.collection("users").doc(toUid);
     const snap = await userRef.get();
