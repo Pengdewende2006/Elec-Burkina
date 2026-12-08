@@ -18,7 +18,8 @@
   },
   "scripts": {
     "start": "react-scripts start",
-    "build": "react-scripts build"
+    "build": "react-scripts build",
+    "test:rules": "node scripts/test-rules.js"
   },
   "browserslist": {
     "production": [
@@ -30,6 +31,8 @@
     ]
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.6.3"
+    "@capacitor/cli": "^8.6.3",
+    "@firebase/rules-unit-testing": "^5.0.2",
+    "firebase-tools": "^15.38.1"
   }
 }
