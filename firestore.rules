@@ -72,13 +72,49 @@ service cloud.firestore {
         && request.resource.data.type in ['post', 'mission']
         && request.resource.data.createdAt == request.time;
 
-      // Seuls les likes et les commentaires peuvent évoluer.
+      // Seuls les likes peuvent évoluer directement sur le document.
+      // Les commentaires vivent désormais dans la sous-collection
+      // `posts/{postId}/comments` (plus de conflit entre deux rédacteurs).
+      // On tolère encore `comments` pour les anciennes versions de l'app.
       allow update: if signedIn()
-        && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['likes', 'comments']);
+        && (
+          (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes'])
+            && request.resource.data.likes is list
+            && request.resource.data.likes.size() <= 5000
+            && request.resource.data.likes.toSet()
+                 .difference(resource.data.likes.toSet())
+                 .hasOnly([request.auth.uid])
+            && resource.data.likes.toSet()
+                 .difference(request.resource.data.likes.toSet())
+                 .hasOnly([request.auth.uid])
+          )
+          || (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['comments'])
+            && request.resource.data.comments is list
+            && request.resource.data.comments.size() <= 500
+          )
+        );
 
       allow delete: if signedIn()
         && (resource.data.userId == request.auth.uid || isAdmin());
+
+      // Commentaires (sous-collection)
+      match /comments/{commentId} {
+        allow read: if signedIn();
+
+        allow create: if signedIn()
+          && request.resource.data.userId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 2000
+          && request.resource.data.createdAt == request.time;
+
+        allow update: if false;
+
+        allow delete: if signedIn()
+          && (resource.data.userId == request.auth.uid || isAdmin());
+      }
     }
 
     // ---------------------------------------------------------------

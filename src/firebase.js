@@ -5,7 +5,12 @@ import {
   signInWithCredential,
   signInWithPopup
 } from "firebase/auth";
-import { getFirestore } from "firebase/firestore";
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentSingleTabManager
+} from "firebase/firestore";
 import { getMessaging, getToken, onMessage } from "firebase/messaging";
 import { Capacitor } from "@capacitor/core";
 import { FirebaseAuthentication } from "@capacitor-firebase/authentication";
@@ -23,7 +28,28 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const provider = new GoogleAuthProvider();
-export const db = getFirestore(app);
+
+/**
+ * Firestore avec cache persistant local.
+ *
+ * Permet de consulter le fil, les profils et les conversations même sans
+ * réseau, et de mettre en file les écritures (likes, commentaires, messages)
+ * qui partent automatiquement au retour de la connexion.
+ *
+ * Le try/catch couvre le rechargement à chaud en développement : Firestore
+ * refuse une double initialisation sur la même instance.
+ */
+let firestore;
+try {
+  firestore = initializeFirestore(app, {
+    localCache: persistentLocalCache({
+      tabManager: persistentSingleTabManager()
+    })
+  });
+} catch (e) {
+  firestore = getFirestore(app);
+}
+export const db = firestore;
 
 let messaging = null;
 try {

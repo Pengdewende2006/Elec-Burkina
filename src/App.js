@@ -3,6 +3,7 @@ import { auth, signInWithGoogle, db } from "./firebase";
 import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
   signOut,
   onAuthStateChanged
 } from "firebase/auth";
@@ -14,6 +15,10 @@ import {
   onSnapshot,
   query,
   orderBy,
+  limit,
+  limitToLast,
+  arrayUnion,
+  arrayRemove,
   serverTimestamp,
   setDoc,
   getDoc
@@ -51,6 +56,7 @@ import {
   Pencil
 } from "lucide-react";
 import { initPush, notifyUser, notifyAll } from "./push";
+import { compressImage } from "./images";
 import DimZagre from "./dimzagre/DimZagre";
 import {
   checkForUpdate,
@@ -119,6 +125,8 @@ export default function App() {
   const [publishing, setPublishing] = useState(false);
   const [search, setSearch] = useState("");
   const [posting, setPosting] = useState(false);
+  const [feedLimit, setFeedLimit] = useState(20);
+  const [chatLimit, setChatLimit] = useState(50);
   const fileRef = useRef();
   const showNotifRef = useRef(null);
   const chatEndRef = useRef(null);
@@ -138,7 +146,9 @@ export default function App() {
       `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD}/image/upload`,
       { method: "POST", body: formData }
     );
+    if (!res.ok) throw new Error("Upload échoué");
     const data = await res.json();
+    if (!data.secure_url) throw new Error("URL absente");
     return data.secure_url;
   };
 
@@ -150,12 +160,19 @@ export default function App() {
       return;
     }
     setUploading(true);
-    for (const file of files) {
-      const url = await uploadImage(file);
-      setPostImages(prev => [...prev, url]);
+    try {
+      for (const file of files) {
+        // On compresse avant l'envoi : 4 à 8 Mo deviennent ~200 Ko.
+        const optimisee = await compressImage(file);
+        const url = await uploadImage(optimisee);
+        setPostImages(prev => [...prev, url]);
+      }
+    } catch (err) {
+      showNotif("Envoi de photo impossible", "error");
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = "";
     }
-    setUploading(false);
-    if (fileRef.current) fileRef.current.value = "";
   };
 
   useEffect(() => {
@@ -240,20 +257,53 @@ export default function App() {
       setPosts([]);
       return;
     }
-    const q = query(collection(db, "posts"), orderBy("createdAt", "desc"));
+    // On ne charge que les 20 dernières publications, puis on allonge la
+    // fenêtre à la demande : le fil reste rapide même avec des milliers de posts.
+    const q = query(
+      collection(db, "posts"),
+      orderBy("createdAt", "desc"),
+      limit(feedLimit)
+    );
     const unsub = onSnapshot(
       q,
       (snap) => setPosts(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
       (e) => console.log("posts:", e.code)
     );
     return () => unsub();
-  }, [user]);
+  }, [user, feedLimit]);
+
+  useEffect(() => {
+    if (!user || !chatWith) {
+      setMessages([]);
+      return;
+    }
+    // Seuls les 50 derniers messages sont chargés ; les plus anciens arrivent
+    // à la demande pour ne pas garder toute la conversation en mémoire.
+    const key = [user.uid, chatWith.id].sort().join("_");
+    const q = query(
+      collection(db, "messages", key, "chats"),
+      orderBy("createdAt", "asc"),
+      limitToLast(chatLimit)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => setMessages(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
+      (e) => console.log("chats:", e.code)
+    );
+    return () => unsub();
+  }, [user, chatWith, chatLimit]);
+
+  // Défilement vers le bas uniquement quand un nouveau message arrive
+  // (pas quand on charge l'historique plus ancien).
+  const dernierMessageId = messages.length
+    ? messages[messages.length - 1].id
+    : null;
 
   useEffect(() => {
     if (chatEndRef.current) {
       chatEndRef.current.scrollIntoView({ behavior: "smooth", block: "end" });
     }
-  }, [messages, chatWith]);
+  }, [dernierMessageId, chatWith]);
 
   const handleLogin = async () => {
     if (!loginData.email || !loginData.password) {
@@ -424,18 +474,42 @@ export default function App() {
 
   const toggleLike = async (postId, likes) => {
     const liked = likes.includes(user.uid);
-    await updateDoc(doc(db, "posts", postId), {
-      likes: liked ? likes.filter(id => id !== user.uid) : [...likes, user.uid]
-    });
+    // arrayUnion / arrayRemove sont atomiques : deux personnes qui likent en
+    // même temps ne s'écrasent plus mutuellement.
+    try {
+      await updateDoc(doc(db, "posts", postId), {
+        likes: liked ? arrayRemove(user.uid) : arrayUnion(user.uid)
+      });
+    } catch (e) {
+      showNotif("Like impossible hors connexion ?", "error");
+    }
   };
 
   const submitComment = async (postId) => {
     const text = commentInputs[postId];
     if (!text?.trim()) return;
     const post = posts.find(p => p.id === postId);
-    const newComments = [...(post.comments || []), { userId: user.uid, text }];
-    await updateDoc(doc(db, "posts", postId), { comments: newComments });
-    setCommentInputs({ ...commentInputs, [postId]: "" });
+    try {
+      await addDoc(collection(db, "posts", postId, "comments"), {
+        userId: user.uid,
+        text: text.trim(),
+        createdAt: serverTimestamp()
+      });
+      setCommentInputs({ ...commentInputs, [postId]: "" });
+    } catch (e) {
+      // Filet de sécurité si les nouvelles règles Firestore ne sont pas encore
+      // déployées : on retombe sur l'ancien stockage dans le document.
+      try {
+        const anciens = post?.comments || [];
+        await updateDoc(doc(db, "posts", postId), {
+          comments: [...anciens, { userId: user.uid, text: text.trim() }]
+        });
+        setCommentInputs({ ...commentInputs, [postId]: "" });
+      } catch (e2) {
+        showNotif("Commentaire impossible. Vérifie ta connexion.", "error");
+        return;
+      }
+    }
     if (post && post.userId !== user.uid) {
       notifyUser({
         toUid: post.userId,
@@ -466,13 +540,9 @@ export default function App() {
   };
 
   const openChat = (u) => {
+    setChatLimit(50);
     setChatWith(u);
     setViewProfile(null);
-    const key = [user.uid, u.id].sort().join("_");
-    const q = query(collection(db, "messages", key, "chats"), orderBy("createdAt", "asc"));
-    onSnapshot(q, (snap) => {
-      setMessages(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    });
     setActiveTab("messages");
   };
 
@@ -966,6 +1036,19 @@ export default function App() {
                   );
                 })
               )}
+
+              {posts.length >= feedLimit && (
+                <Button
+                  variant="outline"
+                  full
+                  size="sm"
+                  icon={<RefreshCw size={15} />}
+                  onClick={() => setFeedLimit(n => n + 20)}
+                  style={{ marginBottom: 16 }}
+                >
+                  Voir plus de publications
+                </Button>
+              )}
             </div>
           )}
 
@@ -1176,6 +1259,18 @@ export default function App() {
                     "radial-gradient(circle at 50% 0%, rgba(245,158,11,0.05), transparent 60%)",
                 }}
               >
+                {messages.length >= chatLimit && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    full
+                    icon={<RefreshCw size={14} />}
+                    onClick={() => setChatLimit(n => n + 50)}
+                    style={{ marginBottom: 4 }}
+                  >
+                    Messages précédents
+                  </Button>
+                )}
                 {messages.length === 0 && (
                   <div style={{ textAlign: "center", margin: "auto 0" }}>
                     <div style={{ ...T.small, color: C.faint }}>
@@ -1628,8 +1723,30 @@ function PostCard({
   onOpenProfile,
   onOpenImage
 }) {
+  const [liveComments, setLiveComments] = useState([]);
+
+  // Les commentaires vivent dans une sous-collection : chaque post écoute les
+  // siens, et deux rédacteurs simultanés ne s'écrasent plus.
+  useEffect(() => {
+    if (!post.id) return;
+    const q = query(
+      collection(db, "posts", post.id, "comments"),
+      orderBy("createdAt", "asc"),
+      limit(50)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) =>
+        setLiveComments(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
+      (e) => console.log("comments:", e.code)
+    );
+    return () => unsub();
+  }, [post.id]);
+
   const liked = (post.likes || []).includes(currentUserId);
-  const comments = post.comments || [];
+  // Les posts créés avant la migration gardent leurs commentaires dans le
+  // document : on les affiche avant les nouveaux.
+  const comments = [...(post.comments || []), ...liveComments];
   const images = post.images || [];
 
   return (
@@ -2159,6 +2276,35 @@ function AuthScreen({
 }) {
   const [page, setPage] = useState("login");
   const [busy, setBusy] = useState(false);
+  const [resetInfo, setResetInfo] = useState(null);
+
+  // Envoi d'un lien de réinitialisation par email.
+  const handleReset = async () => {
+    const email = (loginData.email || "").trim();
+    if (!email) {
+      setResetInfo({
+        type: "error",
+        text: "Saisis d'abord ton adresse email, puis clique à nouveau.",
+      });
+      return;
+    }
+    setBusy(true);
+    setResetInfo({ type: "info", text: "Envoi du lien en cours…" });
+    try {
+      await sendPasswordResetEmail(auth, email);
+      setResetInfo({
+        type: "success",
+        text: `Lien envoyé à ${email}. Vérifie ta boîte mail (et les spams).`,
+      });
+    } catch (e) {
+      setResetInfo({
+        type: "error",
+        text: "Envoi impossible. Vérifie l'adresse email saisie.",
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const submit = async (fn) => {
     setBusy(true);
@@ -2272,8 +2418,62 @@ function AuthScreen({
                 value={loginData.password}
                 onChange={e => setLoginData({ ...loginData, password: e.target.value })}
                 onKeyDown={e => e.key === "Enter" && submit(handleLogin)}
-                style={{ marginBottom: 18 }}
+                style={{ marginBottom: 6 }}
               />
+              <div style={{ textAlign: "right", marginBottom: 14 }}>
+                <button
+                  type="button"
+                  className="eb-btn"
+                  onClick={handleReset}
+                  disabled={busy}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    padding: 0,
+                    color: C.accent,
+                    fontFamily: "'Inter', system-ui, sans-serif",
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    cursor: busy ? "default" : "pointer",
+                    opacity: busy ? 0.6 : 1,
+                  }}
+                >
+                  Mot de passe oublié ?
+                </button>
+              </div>
+
+              {resetInfo && (
+                <p
+                  style={{
+                    ...T.caption,
+                    color:
+                      resetInfo.type === "error"
+                        ? C.danger
+                        : resetInfo.type === "success"
+                          ? C.success
+                          : C.muted,
+                    background:
+                      resetInfo.type === "error"
+                        ? C.dangerSoft
+                        : resetInfo.type === "success"
+                          ? C.successSoft
+                          : C.surfaceAlt,
+                    border: `1px solid ${
+                      resetInfo.type === "error"
+                        ? "rgba(240,82,82,0.3)"
+                        : resetInfo.type === "success"
+                          ? "rgba(34,197,94,0.3)"
+                          : C.border
+                    }`,
+                    borderRadius: R.sm,
+                    padding: "8px 10px",
+                    margin: "0 0 14px",
+                  }}
+                >
+                  {resetInfo.text}
+                </p>
+              )}
+
               <Button
                 full
                 size="lg"
