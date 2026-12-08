@@ -38,13 +38,36 @@ service cloud.firestore {
         && request.resource.data.role == (request.auth.token.email == 'emailnabonswendepourde@gmail.com' ? 'admin' : 'electricien')
         && request.resource.data.createdAt == request.time;
 
-      // Un utilisateur peut modifier son profil (nom, ville, bio, tokens...)
-      // mais jamais son statut d'approbation, son rôle, son email ni sa date.
-      // L'administrateur peut approuver et changer les rôles.
+      // Un membre ne peut plus modifier directement ses informations
+      // publiques : il dépose une demande dans `pendingProfile`, que
+      // l'administrateur valide (ou refuse) ensuite. Seuls les champs
+      // techniques (tokens de notification, présence) restent modifiables
+      // directement. Un membre ne peut jamais s'auto-approuver, changer son
+      // rôle, son badge vérifié ni ses responsabilités.
       allow update: if (
         isSelf(uid)
-        && !request.resource.data.diff(resource.data).affectedKeys()
-             .hasAny(['approved', 'role', 'email', 'createdAt'])
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['pendingProfile', 'fcmTokens', 'online'])
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(['pendingProfile'])
+          || (
+            request.resource.data.pendingProfile is map
+            && request.resource.data.pendingProfile.keys()
+                 .hasOnly(['name', 'ville', 'specialite', 'bio', 'requestedAt', 'requestedBy'])
+            && request.resource.data.pendingProfile.name is string
+            && request.resource.data.pendingProfile.name.size() > 0
+            && request.resource.data.pendingProfile.name.size() <= 80
+            && request.resource.data.pendingProfile.ville is string
+            && request.resource.data.pendingProfile.ville.size() <= 80
+            && request.resource.data.pendingProfile.specialite is string
+            && request.resource.data.pendingProfile.specialite.size() <= 80
+            && request.resource.data.pendingProfile.bio is string
+            && request.resource.data.pendingProfile.bio.size() <= 1000
+            && request.resource.data.pendingProfile.requestedAt == request.time
+            && request.resource.data.pendingProfile.requestedBy == request.auth.uid
+          )
+        )
       ) || (
         isAdmin()
         && !request.resource.data.diff(resource.data).affectedKeys()
@@ -114,6 +137,25 @@ service cloud.firestore {
 
         allow delete: if signedIn()
           && (resource.data.userId == request.auth.uid || isAdmin());
+      }
+
+      // Candidatures aux missions
+      match /candidatures/{candidatureId} {
+        allow read: if signedIn();
+
+        allow create: if signedIn()
+          && candidatureId == request.auth.uid
+          && request.resource.data.userId == request.auth.uid
+          && request.resource.data.userName is string
+          && request.resource.data.userName.size() <= 80
+          && request.resource.data.message is string
+          && request.resource.data.message.size() <= 1000
+          && request.resource.data.createdAt == request.time;
+
+        allow update: if false;
+
+        allow delete: if signedIn()
+          && (candidatureId == request.auth.uid || isAdmin());
       }
     }
 

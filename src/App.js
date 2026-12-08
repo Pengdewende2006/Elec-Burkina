@@ -21,7 +21,8 @@ import {
   arrayRemove,
   serverTimestamp,
   setDoc,
-  getDoc
+  getDoc,
+  deleteField
 } from "firebase/firestore";
 import {
   Home,
@@ -53,7 +54,13 @@ import {
   Zap,
   Wrench,
   Sun,
-  Pencil
+  Pencil,
+  UserCheck,
+  ClipboardList,
+  BadgeCheck,
+  XCircle,
+  Plus,
+  Trash2
 } from "lucide-react";
 import { initPush, notifyUser, notifyAll } from "./push";
 import { compressImage } from "./images";
@@ -94,6 +101,17 @@ const ADMIN_EMAIL = "emailnabonswendepourde@gmail.com";
 const CLOUDINARY_CLOUD = "doqq7quf4";
 const CLOUDINARY_UPLOAD_PRESET = "elec_burkina";
 
+// Travaux qu'un administrateur peut confier à un responsable.
+// Les responsables peuvent aussi recevoir des travaux libres en plus.
+const TACHES_RESPONSABLE = [
+  "Modération du fil",
+  "Validation des profils",
+  "Gestion des missions",
+  "Support aux membres",
+  "Animation du réseau",
+  "Publication des mises à jour",
+];
+
 /* ================================================================== */
 /* Application                                                         */
 /* ================================================================== */
@@ -127,6 +145,8 @@ export default function App() {
   const [posting, setPosting] = useState(false);
   const [feedLimit, setFeedLimit] = useState(20);
   const [chatLimit, setChatLimit] = useState(50);
+  const [responsableOpen, setResponsableOpen] = useState(false);
+  const [responsableEdit, setResponsableEdit] = useState(null);
   const fileRef = useRef();
   const showNotifRef = useRef(null);
   const chatEndRef = useRef(null);
@@ -182,7 +202,7 @@ export default function App() {
           setUser(u);
           const snap = await getDoc(doc(db, "users", u.uid));
           if (snap.exists()) {
-            setProfile(snap.data());
+            setProfile({ id: u.uid, ...snap.data() });
           }
         } else {
           setUser(null);
@@ -206,7 +226,7 @@ export default function App() {
     const unsub = onSnapshot(
       doc(db, "users", user.uid),
       (snap) => {
-        if (snap.exists()) setProfile(snap.data());
+        if (snap.exists()) setProfile({ id: user.uid, ...snap.data() });
       },
       (e) => console.log("profil:", e.code)
     );
@@ -386,15 +406,160 @@ export default function App() {
     });
   };
 
-  // Modification du profil par l'électricien lui-même.
+  // Modification du profil : on n'écrit plus directement les informations
+  // publiques. La demande est stockée dans `pendingProfile` et l'administrateur
+  // l'applique (ou la refuse) depuis l'onglet Admin.
   const saveProfile = async (donnees) => {
     const uid = user.uid;
-    await updateDoc(doc(db, "users", uid), donnees);
-    setProfile((p) => (p ? { ...p, ...donnees } : p));
-    setViewProfile((p) =>
-      p && (p.id === uid || p.uid === uid) ? { ...p, ...donnees } : p
-    );
-    showNotif("Profil mis à jour !");
+    await updateDoc(doc(db, "users", uid), {
+      pendingProfile: {
+        name: (donnees.name || "").trim(),
+        ville: (donnees.ville || "").trim(),
+        specialite: (donnees.specialite || "").trim(),
+        bio: (donnees.bio || "").trim(),
+        requestedAt: serverTimestamp(),
+        requestedBy: uid,
+      },
+    });
+    showNotif("Demande envoyée : en attente de validation.");
+  };
+
+  const approveProfileChange = async (membre) => {
+    const p = membre.pendingProfile || {};
+    const maj = {
+      name: p.name || membre.name || "",
+      ville: p.ville ?? membre.ville ?? "",
+      specialite: p.specialite ?? membre.specialite ?? "",
+      bio: p.bio ?? membre.bio ?? "",
+      pendingProfile: deleteField(),
+      profileApprovedAt: serverTimestamp(),
+    };
+    try {
+      await updateDoc(doc(db, "users", membre.id), maj);
+      setViewProfile((v) =>
+        v && v.id === membre.id ? { ...v, ...maj, pendingProfile: undefined } : v
+      );
+      showNotif(`Profil de ${maj.name} validé`);
+      notifyUser({
+        toUid: membre.id,
+        type: "approval",
+        title: "Profil validé",
+        body: "Tes nouvelles informations sont maintenant visibles.",
+        data: { route: "profile" },
+      });
+    } catch (e) {
+      showNotif("Validation impossible", "error");
+    }
+  };
+
+  const rejectProfileChange = async (membre) => {
+    try {
+      await updateDoc(doc(db, "users", membre.id), {
+        pendingProfile: deleteField(),
+        profileRejectedAt: serverTimestamp(),
+      });
+      setViewProfile((v) =>
+        v && v.id === membre.id ? { ...v, pendingProfile: undefined } : v
+      );
+      showNotif("Demande de modification refusée");
+      notifyUser({
+        toUid: membre.id,
+        type: "approval",
+        title: "Profil non validé",
+        body: "Un administrateur a refusé ta demande de modification.",
+        data: { route: "profile" },
+      });
+    } catch (e) {
+      showNotif("Refus impossible", "error");
+    }
+  };
+
+  const toggleVerified = async (membre) => {
+    const valeur = !membre.verified;
+    try {
+      await updateDoc(doc(db, "users", membre.id), { verified: valeur });
+      setViewProfile((v) =>
+        v && v.id === membre.id ? { ...v, verified: valeur } : v
+      );
+      setUsers((liste) =>
+        liste.map((u) => (u.id === membre.id ? { ...u, verified: valeur } : u))
+      );
+      showNotif(valeur ? "Membre vérifié" : "Badge vérifié retiré");
+    } catch (e) {
+      showNotif("Action impossible", "error");
+    }
+  };
+
+  // Nomination d'un responsable avec des travaux précis.
+  const saveResponsable = async (membreId, { titre, taches }) => {
+    if (!membreId) return;
+    const responsable = {
+      titre: (titre || "").trim() || "Responsable",
+      taches: (taches || []).filter(Boolean).slice(0, 12),
+      assignedAt: serverTimestamp(),
+      assignedBy: user.uid,
+    };
+    try {
+      await updateDoc(doc(db, "users", membreId), { responsable });
+      setResponsableOpen(false);
+      setResponsableEdit(null);
+      setViewProfile((v) =>
+        v && v.id === membreId ? { ...v, responsable } : v
+      );
+      showNotif(`${responsable.titre} nommé`);
+      notifyUser({
+        toUid: membreId,
+        type: "approval",
+        title: "Nouvelle responsabilité",
+        body: `Tu es nommé « ${responsable.titre} ». Ouvre ton profil pour voir tes travaux.`,
+        data: { route: "profile" },
+      });
+    } catch (e) {
+      showNotif("Nomination impossible", "error");
+    }
+  };
+
+  const removeResponsable = async (membre) => {
+    try {
+      await updateDoc(doc(db, "users", membre.id), {
+        responsable: deleteField(),
+      });
+      setResponsableOpen(false);
+      setResponsableEdit(null);
+      setViewProfile((v) =>
+        v && v.id === membre.id ? { ...v, responsable: undefined } : v
+      );
+      showNotif("Responsable retiré");
+    } catch (e) {
+      showNotif("Retrait impossible", "error");
+    }
+  };
+
+  // Candidature à une mission (Lot 2).
+  const applyToMission = async (post, message) => {
+    const uid = user.uid;
+    const texte = (message || "").trim();
+    try {
+      await setDoc(doc(db, "posts", post.id, "candidatures", uid), {
+        userId: uid,
+        userName: profile.name || "Membre",
+        message: texte,
+        createdAt: serverTimestamp(),
+      });
+      showNotif("Candidature envoyée !");
+      if (post.userId && post.userId !== uid) {
+        notifyUser({
+          toUid: post.userId,
+          type: "mission",
+          title: "Nouvelle candidature",
+          body: `${profile.name || "Un membre"} postule à ta mission.`,
+          data: { postId: post.id },
+        });
+      }
+    } catch (e) {
+      showNotif("Tu as déjà postulé à cette mission", "error");
+      throw e;
+    }
   };
 
   const downloadUpdate = async () => {
@@ -688,6 +853,8 @@ export default function App() {
   /* ---------------- données dérivées ---------------- */
 
   const pendingUsers = users.filter(u => !u.approved && u.role !== "admin");
+  const pendingProfiles = users.filter(u => u.pendingProfile);
+  const responsables = users.filter(u => u.responsable);
   const approvedUsers = users.filter(u => u.approved && u.id !== user.uid);
   const members = users.filter(
     (u) =>
@@ -1030,6 +1197,8 @@ export default function App() {
                       }
                       onComment={() => submitComment(post.id)}
                       onLike={() => toggleLike(post.id, post.likes || [])}
+                      onApply={(message) => applyToMission(post, message)}
+                      isAdmin={profile.role === "admin"}
                       onOpenProfile={() => setViewProfile(author)}
                       onOpenImage={setLightbox}
                     />
@@ -1120,6 +1289,15 @@ export default function App() {
                           </span>
                           {u.role === "admin" && (
                             <ShieldCheck size={13} style={{ color: C.accent }} />
+                          )}
+                          {u.verified && (
+                            <BadgeCheck size={13} style={{ color: C.success }} />
+                          )}
+                          {u.responsable && (
+                            <ClipboardList
+                              size={13}
+                              style={{ color: C.accent }}
+                            />
                           )}
                         </div>
                         <div
@@ -1496,6 +1674,216 @@ export default function App() {
                 )}
               </Card>
 
+              {/* Modifications de profil en attente */}
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  marginBottom: 10,
+                }}
+              >
+                <span style={{ ...T.overline, color: C.muted }}>
+                  Profils à valider
+                </span>
+                <Badge tone={pendingProfiles.length ? "accent" : "neutral"}>
+                  {pendingProfiles.length}
+                </Badge>
+              </div>
+
+              {pendingProfiles.length === 0 ? (
+                <Card
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    padding: 12,
+                    marginBottom: 18,
+                  }}
+                >
+                  <CheckCircle2 size={16} style={{ color: C.success }} />
+                  <span style={{ ...T.caption, color: C.muted }}>
+                    Aucune modification de profil en attente.
+                  </span>
+                </Card>
+              ) : (
+                pendingProfiles.map(u => (
+                  <Card key={u.id} style={{ padding: 14, marginBottom: 8 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 11,
+                        marginBottom: 10,
+                      }}
+                    >
+                      <Avatar name={u.pendingProfile.name || u.name} size={40} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ ...T.bodyStrong }}>{u.name}</div>
+                        <div style={{ ...T.caption, color: C.muted }}>
+                          Demande de {u.pendingProfile.name || u.name}
+                        </div>
+                      </div>
+                    </div>
+                    {[
+                      ["Ville", u.pendingProfile.ville],
+                      ["Spécialité", u.pendingProfile.specialite],
+                      ["Présentation", u.pendingProfile.bio],
+                    ].map(([label, valeur]) => (
+                      <div
+                        key={label}
+                        style={{
+                          ...T.caption,
+                          color: C.textSoft,
+                          marginBottom: 3,
+                        }}
+                      >
+                        <span style={{ color: C.faint }}>{label} : </span>
+                        {valeur || "—"}
+                      </div>
+                    ))}
+                    <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                      <Button
+                        variant="success"
+                        size="sm"
+                        full
+                        icon={<CheckCircle2 size={14} />}
+                        onClick={() => approveProfileChange(u)}
+                      >
+                        Valider
+                      </Button>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        full
+                        icon={<XCircle size={14} />}
+                        onClick={() => rejectProfileChange(u)}
+                      >
+                        Refuser
+                      </Button>
+                    </div>
+                  </Card>
+                ))
+              )}
+
+              {/* Responsables */}
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  marginBottom: 10,
+                }}
+              >
+                <span style={{ ...T.overline, color: C.muted }}>
+                  Responsables
+                </span>
+                <Badge tone="neutral">{responsables.length}</Badge>
+              </div>
+
+              <Button
+                variant="outline"
+                full
+                icon={<Plus size={15} />}
+                onClick={() => {
+                  setResponsableEdit(null);
+                  setResponsableOpen(true);
+                }}
+                style={{ marginBottom: 10 }}
+              >
+                Nommer un responsable
+              </Button>
+
+              {responsables.length === 0 ? (
+                <Card
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    padding: 12,
+                    marginBottom: 18,
+                    background: "transparent",
+                    borderStyle: "dashed",
+                  }}
+                >
+                  <ClipboardList size={16} style={{ color: C.faint }} />
+                  <span style={{ ...T.caption, color: C.faint }}>
+                    Aucun responsable nommé pour le moment.
+                  </span>
+                </Card>
+              ) : (
+                responsables.map(u => (
+                  <Card key={u.id} style={{ padding: 14, marginBottom: 8 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 11,
+                        marginBottom: 8,
+                      }}
+                    >
+                      <Avatar name={u.name} size={40} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ ...T.bodyStrong }}>{u.name}</div>
+                        <div style={{ ...T.caption, color: C.accent }}>
+                          {u.responsable.titre || "Responsable"}
+                        </div>
+                      </div>
+                      <Badge tone="accent" icon={<ClipboardList size={11} />}>
+                        {(u.responsable.taches || []).length}
+                      </Badge>
+                    </div>
+                    <div
+                      style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        gap: 5,
+                        marginBottom: 10,
+                      }}
+                    >
+                      {(u.responsable.taches || []).map((t, i) => (
+                        <span
+                          key={i}
+                          style={{
+                            ...T.caption,
+                            color: C.textSoft,
+                            background: C.bg,
+                            border: `1px solid ${C.border}`,
+                            borderRadius: R.pill,
+                            padding: "3px 9px",
+                          }}
+                        >
+                          {t}
+                        </span>
+                      ))}
+                    </div>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        full
+                        icon={<Pencil size={14} />}
+                        onClick={() => {
+                          setResponsableEdit(u);
+                          setResponsableOpen(true);
+                        }}
+                      >
+                        Modifier
+                      </Button>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        full
+                        icon={<Trash2 size={14} />}
+                        onClick={() => removeResponsable(u)}
+                      >
+                        Retirer
+                      </Button>
+                    </div>
+                  </Card>
+                ))
+              )}
+
               <div
                 style={{
                   display: "flex",
@@ -1615,10 +2003,33 @@ export default function App() {
       <ProfileSheet
         person={viewProfile}
         currentUser={profile}
+        currentUid={user.uid}
+        isAdmin={profile.role === "admin"}
         onClose={() => setViewProfile(null)}
         onMessage={openChat}
         onSave={saveProfile}
+        onApproveProfile={approveProfileChange}
+        onRejectProfile={rejectProfileChange}
+        onToggleVerified={toggleVerified}
+        onNominateResponsable={(membre) => {
+          setResponsableEdit(membre);
+          setResponsableOpen(true);
+        }}
       />
+
+      {responsableOpen && (
+        <ResponsableSheet
+          members={users.filter((u) => u.approved && u.role !== "admin")}
+          initial={responsableEdit?.responsable ? responsableEdit : null}
+          selectedId={responsableEdit?.id || ""}
+          onClose={() => {
+            setResponsableOpen(false);
+            setResponsableEdit(null);
+          }}
+          onSave={saveResponsable}
+          onRemove={removeResponsable}
+        />
+      )}
     </div>
   );
 }
@@ -1720,10 +2131,20 @@ function PostCard({
   onCommentChange,
   onComment,
   onLike,
+  onApply,
+  isAdmin,
   onOpenProfile,
   onOpenImage
 }) {
   const [liveComments, setLiveComments] = useState([]);
+  const [candidatures, setCandidatures] = useState([]);
+  const [applyOpen, setApplyOpen] = useState(false);
+  const [applyMsg, setApplyMsg] = useState("");
+  const [applying, setApplying] = useState(false);
+
+  const isMission = post.type === "mission";
+  const isAuthor = post.userId === currentUserId;
+  const myCandidature = candidatures.find(c => c.userId === currentUserId);
 
   // Les commentaires vivent dans une sous-collection : chaque post écoute les
   // siens, et deux rédacteurs simultanés ne s'écrasent plus.
@@ -1742,6 +2163,37 @@ function PostCard({
     );
     return () => unsub();
   }, [post.id]);
+
+  // Candidatures aux missions (Lot 2).
+  useEffect(() => {
+    if (!post.id || post.type !== "mission") return;
+    const q = query(
+      collection(db, "posts", post.id, "candidatures"),
+      orderBy("createdAt", "asc"),
+      limit(50)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) =>
+        setCandidatures(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
+      (e) => console.log("candidatures:", e.code)
+    );
+    return () => unsub();
+  }, [post.id, post.type]);
+
+  const postuler = async () => {
+    if (applying) return;
+    setApplying(true);
+    try {
+      await onApply(applyMsg);
+      setApplyOpen(false);
+      setApplyMsg("");
+    } catch (e) {
+      // L'application affiche déjà le message d'erreur.
+    } finally {
+      setApplying(false);
+    }
+  };
 
   const liked = (post.likes || []).includes(currentUserId);
   // Les posts créés avant la migration gardent leurs commentaires dans le
@@ -1883,6 +2335,105 @@ function PostCard({
         </div>
       </div>
 
+      {isMission && (
+        <div
+          style={{
+            marginTop: 10,
+            paddingTop: 10,
+            borderTop: `1px solid ${C.border}`,
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+            }}
+          >
+            <span
+              style={{
+                ...T.caption,
+                color: C.muted,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 5,
+              }}
+            >
+              <ClipboardList size={13} />
+              {candidatures.length} candidature
+              {candidatures.length > 1 ? "s" : ""}
+            </span>
+            {!isAuthor && !myCandidature && (
+              <Button
+                size="sm"
+                variant={applyOpen ? "secondary" : "success"}
+                icon={<UserCheck size={14} />}
+                onClick={() => setApplyOpen(o => !o)}
+              >
+                {applyOpen ? "Fermer" : "Postuler"}
+              </Button>
+            )}
+            {!isAuthor && myCandidature && (
+              <Badge tone="success" icon={<CheckCircle2 size={11} />}>
+                Candidature envoyée
+              </Badge>
+            )}
+          </div>
+
+          {!isAuthor && applyOpen && !myCandidature && (
+            <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+              <Field
+                placeholder="Message (optionnel)"
+                value={applyMsg}
+                onChange={e => setApplyMsg(e.target.value)}
+                style={{ flex: 1 }}
+                inputStyle={{ height: 38, fontSize: 13 }}
+              />
+              <Button
+                variant="success"
+                loading={applying}
+                onClick={postuler}
+                style={{ width: 46, padding: 0 }}
+                aria-label="Envoyer la candidature"
+              >
+                <Send size={15} />
+              </Button>
+            </div>
+          )}
+
+          {(isAuthor || isAdmin) && candidatures.length > 0 && (
+            <div
+              style={{
+                marginTop: 8,
+                display: "flex",
+                flexDirection: "column",
+                gap: 6,
+              }}
+            >
+              {candidatures.map(c => (
+                <div
+                  key={c.id}
+                  style={{
+                    background: C.bg,
+                    border: `1px solid ${C.border}`,
+                    borderRadius: R.sm,
+                    padding: "8px 11px",
+                    ...T.small,
+                    color: C.textSoft,
+                  }}
+                >
+                  <span style={{ color: C.accent, fontWeight: 600 }}>
+                    {c.userName || "Membre"}
+                  </span>
+                  {c.message ? ` — ${c.message}` : ""}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {comments.length > 0 && (
         <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
           {comments.map((c, i) => {
@@ -1935,7 +2486,19 @@ function PostCard({
 /* Fiche profil                                                        */
 /* ================================================================== */
 
-function ProfileSheet({ person, currentUser, onClose, onMessage, onSave }) {
+function ProfileSheet({
+  person,
+  currentUser,
+  currentUid,
+  isAdmin,
+  onClose,
+  onMessage,
+  onSave,
+  onApproveProfile,
+  onRejectProfile,
+  onToggleVerified,
+  onNominateResponsable,
+}) {
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({
     name: "",
@@ -1946,9 +2509,14 @@ function ProfileSheet({ person, currentUser, onClose, onMessage, onSave }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
+  // Comparaison avec l'uid d'authentification. Les documents n'ont pas de
+  // champ `uid` : comparer `person.uid` et `currentUser.uid` rendait la
+  // condition toujours vraie (undefined === undefined), ce qui permettait
+  // d'éditer — et de copier — le profil de n'importe qui.
   const isSelf =
     !!person &&
-    (person.id === currentUser.id || person.uid === currentUser.uid);
+    !!currentUid &&
+    (person.id === currentUid || person.uid === currentUid);
 
   useEffect(() => {
     if (!person) return;
@@ -1963,9 +2531,19 @@ function ProfileSheet({ person, currentUser, onClose, onMessage, onSave }) {
   }, [person]);
 
   if (!person) return null;
+
+  // Pour son propre profil, on affiche la version synchronisée du document
+  // (la copie ouverte depuis la liste peut être ancienne).
+  if (isSelf && currentUser) {
+    person = { ...person, ...currentUser, id: currentUid };
+  }
   const role = person.role === "admin" ? "Administrateur" : "Électricien";
 
   const enregistrer = async () => {
+    if (!isSelf) {
+      setError("Tu ne peux modifier que ton propre profil.");
+      return;
+    }
     if (!form.name.trim()) {
       setError("Le nom est obligatoire.");
       return;
@@ -2053,13 +2631,88 @@ function ProfileSheet({ person, currentUser, onClose, onMessage, onSave }) {
               {role}
             </Badge>
             {person.approved === false && <Badge tone="danger">En attente</Badge>}
+            {person.verified && (
+              <Badge tone="success" icon={<BadgeCheck size={11} />}>
+                Vérifié
+              </Badge>
+            )}
+            {person.responsable && (
+              <Badge tone="accent" icon={<ClipboardList size={11} />}>
+                {person.responsable.titre || "Responsable"}
+              </Badge>
+            )}
           </div>
+
+          {person.responsable && person.responsable.taches?.length > 0 && (
+            <div
+              style={{
+                position: "relative",
+                marginTop: 12,
+                padding: "10px 12px",
+                borderRadius: R.md,
+                background: "rgba(255,255,255,0.04)",
+                border: `1px solid ${C.border}`,
+                textAlign: "left",
+              }}
+            >
+              <div style={{ ...T.overline, color: C.accent, marginBottom: 6 }}>
+                Travaux confiés
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                {person.responsable.taches.map((t, i) => (
+                  <span
+                    key={i}
+                    style={{
+                      ...T.caption,
+                      color: C.textSoft,
+                      background: C.bg,
+                      border: `1px solid ${C.border}`,
+                      borderRadius: R.pill,
+                      padding: "3px 9px",
+                    }}
+                  >
+                    {t}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
+
+        {isSelf && person.pendingProfile && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "flex-start",
+              gap: 8,
+              marginTop: 14,
+              padding: "10px 12px",
+              borderRadius: R.md,
+              background: C.accentSoft,
+              border: `1px solid ${C.accentBorder}`,
+              ...T.small,
+              color: C.accent,
+            }}
+          >
+            <Clock size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+            <span>
+              Ta demande de modification est <b>en attente de validation</b> par
+              un administrateur. Tes informations actuelles restent visibles en
+              attendant.
+            </span>
+          </div>
+        )}
 
         {editing ? (
           <div style={{ marginTop: 18 }}>
-            <div style={{ ...T.overline, color: C.muted, marginBottom: 12 }}>
+            <div style={{ ...T.overline, color: C.muted, marginBottom: 4 }}>
               Modifier mes informations
+            </div>
+            <div
+              style={{ ...T.caption, color: C.faint, marginBottom: 12 }}
+            >
+              Tes changements seront visibles après validation par un
+              administrateur.
             </div>
             <Field
               label="Nom complet"
@@ -2113,7 +2766,7 @@ function ProfileSheet({ person, currentUser, onClose, onMessage, onSave }) {
                 Annuler
               </Button>
               <Button full loading={saving} onClick={enregistrer}>
-                Enregistrer
+                Envoyer pour validation
               </Button>
             </div>
           </div>
@@ -2237,22 +2890,294 @@ function ProfileSheet({ person, currentUser, onClose, onMessage, onSave }) {
                 </Button>
               </div>
             ) : (
-              <div style={{ display: "flex", gap: 8, marginTop: 20 }}>
-                <Button
-                  full
-                  icon={<MessageCircle size={16} />}
-                  onClick={() => onMessage(person)}
-                >
-                  Envoyer un message
-                </Button>
-                <Button
-                  variant="secondary"
-                  onClick={onClose}
-                  style={{ width: 110 }}
-                >
-                  Fermer
-                </Button>
-              </div>
+              <>
+                {isAdmin && (
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 8,
+                      marginTop: 18,
+                    }}
+                  >
+                    {person.pendingProfile && (
+                      <div
+                        style={{
+                          background: C.accentSoft,
+                          border: `1px solid ${C.accentBorder}`,
+                          borderRadius: R.md,
+                          padding: "12px 13px",
+                        }}
+                      >
+                        <div
+                          style={{
+                            ...T.overline,
+                            color: C.accent,
+                            marginBottom: 8,
+                          }}
+                        >
+                          Demande de modification
+                        </div>
+                        {[
+                          ["Nom", person.pendingProfile.name],
+                          ["Ville", person.pendingProfile.ville],
+                          ["Spécialité", person.pendingProfile.specialite],
+                          ["Présentation", person.pendingProfile.bio],
+                        ].map(([label, valeur]) => (
+                          <div
+                            key={label}
+                            style={{
+                              ...T.caption,
+                              color: C.textSoft,
+                              marginBottom: 4,
+                            }}
+                          >
+                            <span style={{ color: C.faint }}>{label} : </span>
+                            {valeur || "—"}
+                          </div>
+                        ))}
+                        <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                          <Button
+                            variant="success"
+                            size="sm"
+                            full
+                            icon={<CheckCircle2 size={14} />}
+                            onClick={() => onApproveProfile(person)}
+                          >
+                            Valider
+                          </Button>
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            full
+                            icon={<XCircle size={14} />}
+                            onClick={() => onRejectProfile(person)}
+                          >
+                            Refuser
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        full
+                        icon={<BadgeCheck size={14} />}
+                        onClick={() => onToggleVerified(person)}
+                      >
+                        {person.verified ? "Retirer le badge" : "Vérifier"}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        full
+                        icon={<ClipboardList size={14} />}
+                        onClick={() => onNominateResponsable(person)}
+                      >
+                        {person.responsable ? "Modifier le rôle" : "Responsable"}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                <div style={{ display: "flex", gap: 8, marginTop: 20 }}>
+                  <Button
+                    full
+                    icon={<MessageCircle size={16} />}
+                    onClick={() => onMessage(person)}
+                  >
+                    Envoyer un message
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    onClick={onClose}
+                    style={{ width: 110 }}
+                  >
+                    Fermer
+                  </Button>
+                </div>
+              </>
+            )}
+          </>
+        )}
+      </div>
+    </Sheet>
+  );
+}
+
+/* ================================================================== */
+/* Nomination des responsables                                         */
+/* ================================================================== */
+
+function ResponsableSheet({ members, initial, selectedId, onClose, onSave, onRemove }) {
+  const initTaches = initial?.responsable?.taches || [];
+  const [membreId, setMembreId] = useState(selectedId || members[0]?.id || "");
+  const [titre, setTitre] = useState(initial?.responsable?.titre || "");
+  const [taches, setTaches] = useState(
+    initTaches.filter(t => TACHES_RESPONSABLE.includes(t))
+  );
+  const [libre, setLibre] = useState(
+    initTaches.filter(t => !TACHES_RESPONSABLE.includes(t)).join("\n")
+  );
+  const [saving, setSaving] = useState(false);
+
+  const choisir = (id) => {
+    setMembreId(id);
+    const m = members.find(u => u.id === id);
+    const liste = m?.responsable?.taches || [];
+    setTitre(m?.responsable?.titre || "");
+    setTaches(liste.filter(t => TACHES_RESPONSABLE.includes(t)));
+    setLibre(liste.filter(t => !TACHES_RESPONSABLE.includes(t)).join("\n"));
+  };
+
+  const basculer = (tache) =>
+    setTaches(prev =>
+      prev.includes(tache) ? prev.filter(t => t !== tache) : [...prev, tache]
+    );
+
+  const enregistrer = async () => {
+    if (!membreId) return;
+    const perso = libre
+      .split("\n")
+      .map(t => t.trim())
+      .filter(Boolean);
+    const toutes = Array.from(new Set([...taches, ...perso])).slice(0, 12);
+    setSaving(true);
+    await onSave(membreId, { titre, taches: toutes });
+    setSaving(false);
+  };
+
+  return (
+    <Sheet open onClose={onClose}>
+      <div style={{ padding: "6px 22px 22px" }}>
+        <div style={{ display: "flex", justifyContent: "flex-end" }}>
+          <IconButton label="Fermer" onClick={onClose}>
+            <X size={18} />
+          </IconButton>
+        </div>
+
+        <div style={{ ...T.overline, color: C.accent, marginBottom: 4 }}>
+          Équipe
+        </div>
+        <h2 style={{ ...T.h1, margin: "0 0 6px" }}>Nommer un responsable</h2>
+        <p style={{ ...T.small, color: C.muted, margin: "0 0 18px" }}>
+          Choisis un membre et les travaux dont il aura la charge. Il recevra une
+          notification et son rôle sera visible sur son profil.
+        </p>
+
+        {members.length === 0 ? (
+          <EmptyState
+            icon={<Users size={22} />}
+            title="Aucun membre disponible"
+            text="Valide d'abord des inscriptions avant de nommer un responsable."
+          />
+        ) : (
+          <>
+            <div style={{ ...T.overline, color: C.muted, marginBottom: 6 }}>
+              Membre
+            </div>
+            <select
+              value={membreId}
+              onChange={e => choisir(e.target.value)}
+              style={{
+                width: "100%",
+                height: 44,
+                borderRadius: R.md,
+                border: `1px solid ${C.border}`,
+                background: C.surfaceAlt,
+                color: C.text,
+                padding: "0 12px",
+                fontFamily: "'Inter', system-ui, sans-serif",
+                fontSize: 14,
+              }}
+            >
+              {members.map(u => (
+                <option key={u.id} value={u.id}>
+                  {u.name}
+                  {u.responsable ? " (déjà responsable)" : ""}
+                </option>
+              ))}
+            </select>
+
+            <div style={{ marginTop: 14 }}>
+              <Field
+                label="Titre du rôle"
+                icon={<ClipboardList size={16} />}
+                placeholder="Ex. Responsable régional"
+                value={titre}
+                onChange={e => setTitre(e.target.value)}
+                inputStyle={{ height: 44 }}
+              />
+            </div>
+
+            <div style={{ ...T.overline, color: C.muted, margin: "16px 0 8px" }}>
+              Travaux confiés
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {TACHES_RESPONSABLE.map(t => {
+                const actif = taches.includes(t);
+                return (
+                  <button
+                    key={t}
+                    onClick={() => basculer(t)}
+                    className="eb-btn"
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5,
+                      padding: "7px 11px",
+                      borderRadius: R.pill,
+                      background: actif ? C.accentSoft : "transparent",
+                      border: `1px solid ${actif ? C.accentBorder : C.border}`,
+                      color: actif ? C.accent : C.muted,
+                      ...T.caption,
+                      fontWeight: actif ? 700 : 500,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {actif ? <CheckCircle2 size={13} /> : <Plus size={13} />}
+                    {t}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div style={{ marginTop: 14 }}>
+              <TextArea
+                label="Autres travaux (un par ligne)"
+                placeholder={"Ex. Suivre les membres de Bobo\nOrganiser une rencontre"}
+                value={libre}
+                onChange={e => setLibre(e.target.value)}
+                inputStyle={{ minHeight: 72 }}
+              />
+            </div>
+
+            <div style={{ display: "flex", gap: 8, marginTop: 18 }}>
+              <Button variant="secondary" full onClick={onClose}>
+                Annuler
+              </Button>
+              <Button
+                full
+                loading={saving}
+                icon={<UserCheck size={16} />}
+                onClick={enregistrer}
+              >
+                Nommer
+              </Button>
+            </div>
+
+            {initial && (
+              <Button
+                variant="danger"
+                full
+                icon={<Trash2 size={16} />}
+                onClick={() => onRemove(initial)}
+                style={{ marginTop: 10 }}
+              >
+                Retirer ce responsable
+              </Button>
             )}
           </>
         )}

@@ -30,6 +30,7 @@ const {
   arrayUnion,
   arrayRemove,
   serverTimestamp,
+  deleteField,
 } = require("firebase/firestore");
 
 const ADMIN_EMAIL = "emailnabonswendepourde@gmail.com";
@@ -300,12 +301,105 @@ test("une publication avec des likes préremplis est refusée", async () => {
 
 /* -------------------------------- Profils -------------------------------- */
 
-test("un membre peut modifier son propre profil", async () => {
-  await assertSucceeds(
+test("un membre ne peut plus modifier directement son profil public", async () => {
+  await assertFails(
     updateDoc(doc(dbFor("alice"), "users", "alice"), {
       ville: "Koudougou",
       specialite: "Solaire",
       bio: "Installateur agréé",
+    })
+  );
+});
+
+test("un membre peut déposer une demande de modification de profil", async () => {
+  await assertSucceeds(
+    updateDoc(doc(dbFor("alice"), "users", "alice"), {
+      pendingProfile: {
+        name: "Alice Nouvelle",
+        ville: "Koudougou",
+        specialite: "Solaire",
+        bio: "Installatrice agréée",
+        requestedAt: serverTimestamp(),
+        requestedBy: "alice",
+      },
+    })
+  );
+});
+
+test("une demande de profil sans horodatage valide est refusée", async () => {
+  await assertFails(
+    updateDoc(doc(dbFor("alice"), "users", "alice"), {
+      pendingProfile: {
+        name: "Alice",
+        ville: "Ouaga",
+        specialite: "Solaire",
+        bio: "",
+        requestedAt: new Date(0),
+        requestedBy: "alice",
+      },
+    })
+  );
+});
+
+test("une demande de profil au nom d'un autre est refusée", async () => {
+  await assertFails(
+    updateDoc(doc(dbFor("alice"), "users", "alice"), {
+      pendingProfile: {
+        name: "Alice",
+        ville: "Ouaga",
+        specialite: "Solaire",
+        bio: "",
+        requestedAt: serverTimestamp(),
+        requestedBy: "bob",
+      },
+    })
+  );
+});
+
+test("un membre ne peut pas s'attribuer un badge vérifié ou un rôle de responsable", async () => {
+  await assertFails(
+    updateDoc(doc(dbFor("alice"), "users", "alice"), { verified: true })
+  );
+  await assertFails(
+    updateDoc(doc(dbFor("alice"), "users", "alice"), {
+      responsable: { titre: "Chef", taches: ["Tout"] },
+    })
+  );
+});
+
+test("l'administrateur peut valider une demande de profil", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await updateDoc(doc(ctx.firestore(), "users", "alice"), {
+      pendingProfile: {
+        name: "Alice Nouvelle",
+        ville: "Koudougou",
+        specialite: "Solaire",
+        bio: "Installatrice",
+        requestedAt: new Date(),
+        requestedBy: "alice",
+      },
+    });
+  });
+  await assertSucceeds(
+    updateDoc(doc(adminDb(), "users", "alice"), {
+      name: "Alice Nouvelle",
+      ville: "Koudougou",
+      specialite: "Solaire",
+      bio: "Installatrice",
+      pendingProfile: deleteField(),
+      profileApprovedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("l'administrateur peut vérifier un membre et le nommer responsable", async () => {
+  await assertSucceeds(
+    updateDoc(doc(adminDb(), "users", "bob"), {
+      verified: true,
+      responsable: {
+        titre: "Responsable régional",
+        taches: ["Modération du fil", "Support aux membres"],
+      },
     })
   );
 });
@@ -359,6 +453,55 @@ test("une inscription qui s'auto-approuve est refusée", async () => {
       bio: "",
       createdAt: serverTimestamp(),
     })
+  );
+});
+
+/* ------------------------- Candidatures aux missions ------------------------- */
+
+test("un membre peut postuler à une mission", async () => {
+  await assertSucceeds(
+    setDoc(doc(dbFor("bob"), "posts", "post1", "candidatures", "bob"), {
+      userId: "bob",
+      userName: "Bob",
+      message: "Je suis disponible cette semaine.",
+      createdAt: serverTimestamp(),
+    })
+  );
+});
+
+test("on ne peut pas postuler sous l'identité d'un autre", async () => {
+  await assertFails(
+    setDoc(doc(dbFor("bob"), "posts", "post1", "candidatures", "alice"), {
+      userId: "alice",
+      userName: "Alice",
+      message: "Usurpation",
+      createdAt: serverTimestamp(),
+    })
+  );
+});
+
+test("une candidature trop longue est refusée", async () => {
+  await assertFails(
+    setDoc(doc(dbFor("bob"), "posts", "post1", "candidatures", "bob"), {
+      userId: "bob",
+      userName: "Bob",
+      message: "x".repeat(1001),
+      createdAt: serverTimestamp(),
+    })
+  );
+});
+
+test("un membre peut retirer sa candidature", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "posts", "post1", "candidatures", "bob"), {
+      userId: "bob",
+      userName: "Bob",
+      message: "",
+      createdAt: new Date(),
+    });
+  });
+  await assertSucceeds(
+    deleteDoc(doc(dbFor("bob"), "posts", "post1", "candidatures", "bob"))
   );
 });
 

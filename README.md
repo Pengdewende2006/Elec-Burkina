@@ -1,6 +1,18 @@
 # Elec-Burkina
 Application pour électricien 
 
+## Profils, responsables et candidatures
+
+- **Modification de profil contrôlée** : un membre dépose sa demande, un
+  administrateur la valide avant qu'elle ne devienne publique
+  (`users/{uid}.pendingProfile`).
+- **Responsables** : l'administrateur peut nommer un membre responsable avec un
+  titre et une liste de travaux précis. Le rôle et les travaux sont visibles sur
+  son profil.
+- **Badge vérifié** : l'administrateur peut vérifier un membre.
+- **Candidatures aux missions** : chaque mission accepte des candidatures
+  (`posts/{postId}/candidatures`) ; l'auteur et l'administrateur voient la liste.
+
 ## Tests des règles Firestore
 
 Les règles de sécurité de `firestore.rules` sont vérifiées automatiquement
