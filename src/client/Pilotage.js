@@ -20,6 +20,7 @@ import {
   TYPES_DEMANDE,
   estEnLigne,
   disponiblePourIntervention,
+  jourISO,
   toDateSafe,
 } from "./helpers";
 
@@ -63,10 +64,156 @@ function BadgeStatut({ statut }) {
   return <Badge tone={s.tone}>{s.label}</Badge>;
 }
 
+/* ------------------------------------------------------------------ */
+/* Statistiques de visites                                            */
+/* ------------------------------------------------------------------ */
+
+function serieVisites(visites = [], nbJours = 7) {
+  const parDate = new Map(visites.map((v) => [v.date, v]));
+  const base = new Date();
+  base.setHours(0, 0, 0, 0);
+  const jours = [];
+  for (let i = nbJours - 1; i >= 0; i -= 1) {
+    const d = new Date(base);
+    d.setDate(base.getDate() - i);
+    const iso = jourISO(d);
+    const doc = parDate.get(iso) || {};
+    jours.push({
+      iso,
+      date: d,
+      count: doc.count || 0,
+      visiteurs: doc.visiteurs || {},
+    });
+  }
+  const total = jours.reduce((n, j) => n + j.count, 0);
+  const uniques = new Set();
+  jours.forEach((j) => Object.keys(j.visiteurs).forEach((uid) => uniques.add(uid)));
+  return {
+    jours,
+    total,
+    uniques: uniques.size,
+    aujourdhui: jours[jours.length - 1]?.count || 0,
+  };
+}
+
+function GraphiqueVisites({ serie }) {
+  const { jours, total, uniques, aujourdhui } = serie;
+  const max = Math.max(1, ...jours.map((j) => j.count));
+
+  return (
+    <Card style={{ padding: 14, marginBottom: 18 }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "flex-start",
+          justifyContent: "space-between",
+          gap: 10,
+          marginBottom: 14,
+        }}
+      >
+        <div>
+          <div style={{ ...T.overline, color: C.muted }}>
+            Ouvertures de l'application
+          </div>
+          <div style={{ ...T.caption, color: C.faint, marginTop: 2 }}>
+            7 derniers jours
+          </div>
+        </div>
+        <Badge tone="accent" icon={<Activity size={11} />}>
+          {aujourdhui} aujourd'hui
+        </Badge>
+      </div>
+
+      <div
+        style={{
+          display: "flex",
+          alignItems: "flex-end",
+          gap: 7,
+          height: 128,
+          marginBottom: 8,
+        }}
+      >
+        {jours.map((j, i) => {
+          const dernier = i === jours.length - 1;
+          const h = Math.max(5, Math.round((j.count / max) * 100));
+          return (
+            <div
+              key={j.iso}
+              style={{
+                flex: 1,
+                height: "100%",
+                display: "flex",
+                flexDirection: "column",
+                justifyContent: "flex-end",
+                alignItems: "center",
+                gap: 3,
+              }}
+              title={`${j.count} visite${j.count > 1 ? "s" : ""} · ${j.iso}`}
+            >
+              <span style={{ ...T.caption, color: C.faint, fontSize: 9.5 }}>
+                {j.count || ""}
+              </span>
+              <div
+                style={{
+                  width: "100%",
+                  height: `${h}%`,
+                  minHeight: 5,
+                  borderRadius: "6px 6px 3px 3px",
+                  background: dernier
+                    ? "linear-gradient(180deg, #fbbf24, #f59e0b)"
+                    : "linear-gradient(180deg, #4f8ef7, #2563eb)",
+                  boxShadow: dernier
+                    ? "0 0 16px -4px rgba(245,158,11,0.7)"
+                    : "none",
+                }}
+              />
+              <span
+                style={{
+                  ...T.caption,
+                  color: dernier ? C.accent : C.faint,
+                  fontSize: 9.5,
+                  textTransform: "capitalize",
+                }}
+              >
+                {j.date.toLocaleDateString("fr-FR", { weekday: "short" })}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+
+      <div
+        style={{
+          display: "flex",
+          gap: 8,
+          paddingTop: 11,
+          borderTop: `1px solid ${C.border}`,
+        }}
+      >
+        <div style={{ flex: 1 }}>
+          <div style={{ ...T.display, fontSize: 19, color: C.text }}>{total}</div>
+          <div style={{ ...T.caption, color: C.faint }}>visites (7 j)</div>
+        </div>
+        <div style={{ flex: 1 }}>
+          <div style={{ ...T.display, fontSize: 19, color: C.text }}>{uniques}</div>
+          <div style={{ ...T.caption, color: C.faint }}>membres uniques</div>
+        </div>
+        <div style={{ flex: 1 }}>
+          <div style={{ ...T.display, fontSize: 19, color: C.success }}>
+            {jours.filter((j) => j.count > 0).length}
+          </div>
+          <div style={{ ...T.caption, color: C.faint }}>jours actifs</div>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 export default function DashboardPilotage({
   users = [],
   demandes = [],
   posts = [],
+  visites = [],
   onOpenProfile,
   onAnnulerDemande,
   onTerminerDemande,
@@ -81,6 +228,8 @@ export default function DashboardPilotage({
   const dimzagre = users
     .filter((u) => (u.dimzagreUses || 0) > 0)
     .sort((a, b) => (b.dimzagreUses || 0) - (a.dimzagreUses || 0));
+
+  const serie = serieVisites(visites);
 
   const maintenant = Date.now();
   const sansReponse = ouvertes.filter((d) => {
@@ -118,7 +267,7 @@ export default function DashboardPilotage({
           icon={Radio}
           valeur={enLigne.length}
           label="Électriciens en ligne"
-          sous={`${disponibles.length} disponibles`}
+          sous={`${disponibles.length} disponibles · vus < 8 min`}
           couleur={C.success}
         />
         <CarteMetrique
@@ -156,7 +305,23 @@ export default function DashboardPilotage({
           sous={`${posts.length} publications`}
           couleur={C.muted}
         />
+        <CarteMetrique
+          icon={Activity}
+          valeur={serie.aujourdhui}
+          label="Visites aujourd'hui"
+          sous={`${serie.total} sur 7 jours`}
+          couleur={C.info}
+        />
+        <CarteMetrique
+          icon={TrendingUp}
+          valeur={serie.uniques}
+          label="Visiteurs uniques"
+          sous="7 derniers jours"
+          couleur={C.success}
+        />
       </div>
+
+      <GraphiqueVisites serie={serie} />
 
       <div
         style={{
@@ -167,7 +332,7 @@ export default function DashboardPilotage({
         }}
       >
         <span style={{ ...T.overline, color: C.muted }}>
-          Électriciens en ligne
+          Électriciens en ligne (moins de 8 min)
         </span>
         <Badge tone={enLigne.length ? "success" : "neutral"}>
           {enLigne.length}

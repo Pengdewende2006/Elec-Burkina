@@ -29,6 +29,7 @@ const {
   collection,
   arrayUnion,
   arrayRemove,
+  increment,
   serverTimestamp,
   deleteField,
 } = require("firebase/firestore");
@@ -979,3 +980,104 @@ test("un tiers ne peut pas écrire dans une conversation privée", async () => {
     })
   );
 });
+
+/* --------------------------- Index des conversations --------------------------- */
+
+async function seedConversation() {
+  await assertSucceeds(
+    setDoc(doc(dbFor("alice"), "conversations", "alice_bob"), {
+      participants: ["alice", "bob"],
+      names: { alice: "Alice", bob: "Bob" },
+      lastMessage: "Salut Bob",
+      lastAt: serverTimestamp(),
+      lastSender: "alice",
+      updatedAt: serverTimestamp(),
+      unread: { alice: 0, bob: 1 },
+    })
+  );
+}
+
+test("les deux participants peuvent lire l'index de conversation", async () => {
+  await seedConversation();
+  await assertSucceeds(
+    getDoc(doc(dbFor("alice"), "conversations", "alice_bob"))
+  );
+  await assertSucceeds(
+    getDoc(doc(dbFor("bob"), "conversations", "alice_bob"))
+  );
+});
+
+test("un tiers ne peut pas lire l'index de conversation", async () => {
+  await seedConversation();
+  await assertFails(
+    getDoc(doc(dbFor("carol"), "conversations", "alice_bob"))
+  );
+});
+
+test("un participant peut marquer la conversation comme lue", async () => {
+  await seedConversation();
+  await assertSucceeds(
+    updateDoc(doc(dbFor("bob"), "conversations", "alice_bob"), {
+      "unread.bob": 0,
+    })
+  );
+});
+
+test("un non-participant ne peut pas modifier l'index de conversation", async () => {
+  await seedConversation();
+  await assertFails(
+    updateDoc(doc(dbFor("carol"), "conversations", "alice_bob"), {
+      "unread.carol": 1,
+    })
+  );
+});
+
+test("on ne peut pas créer une conversation au nom d'un autre", async () => {
+  await assertFails(
+    setDoc(doc(dbFor("alice"), "conversations", "alice_bob"), {
+      participants: ["bob", "carol"],
+      names: { bob: "Bob", carol: "Carol" },
+      lastMessage: "Faux",
+      lastAt: serverTimestamp(),
+      lastSender: "alice",
+      updatedAt: serverTimestamp(),
+      unread: { bob: 1, carol: 0 },
+    })
+  );
+});
+
+/* ------------------------------ Visites de l'app ------------------------------ */
+
+const JOUR = "2026-12-09";
+
+test("un membre connecté peut enregistrer une visite", async () => {
+  await assertSucceeds(
+    setDoc(
+      doc(dbFor("alice"), "visites", JOUR),
+      {
+        date: JOUR,
+        count: increment(1),
+        visiteurs: { alice: true },
+        lastAt: serverTimestamp(),
+      },
+      { merge: true }
+    )
+  );
+});
+
+test("un membre ne peut pas lire les statistiques de visites", async () => {
+  await assertFails(getDoc(doc(dbFor("alice"), "visites", JOUR)));
+});
+
+test("l'administrateur peut lire les statistiques de visites", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "visites", JOUR), {
+      date: JOUR,
+      count: 5,
+      visiteurs: { alice: true, bob: true },
+      lastAt: new Date(),
+    });
+  });
+  await assertSucceeds(getDoc(doc(adminDb(), "visites", JOUR)));
+});
+

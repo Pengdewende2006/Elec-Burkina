@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   ArrowLeftRight,
   Info,
+  MessageCircle,
   X,
 } from "lucide-react";
 import { C, T, R, S as LAYOUT } from "../theme";
@@ -24,6 +25,10 @@ import {
   ElectricienCard,
 } from "../client/EspaceClient";
 import DashboardPilotage from "../client/Pilotage";
+import {
+  ListeConversations,
+  NouveauMessageSheet,
+} from "../client/Messagerie";
 
 const MAINTENANT = Date.now();
 const ilYa = (minutes) => new Date(MAINTENANT - minutes * 60 * 1000);
@@ -206,6 +211,41 @@ const DEMANDES_INITIALES = [
   },
 ];
 
+const CONVERSATIONS_DEMO = [
+  {
+    id: "client-demo_e2",
+    participants: ["client-demo", "e2"],
+    names: { "client-demo": "Awa Ouédraogo", e2: "Aminata Sawadogo" },
+    lastMessage: "Je passerai vers 15 h pour vérifier le tableau.",
+    lastAt: ilYa(8),
+    lastSender: "e2",
+    unread: { "client-demo": 2, e2: 0 },
+  },
+  {
+    id: "client-demo_e1",
+    participants: ["client-demo", "e1"],
+    names: { "client-demo": "Awa Ouédraogo", e1: "Issa Ouédraogo" },
+    lastMessage: "Merci, c'est noté pour demain matin.",
+    lastAt: ilYa(95),
+    lastSender: "client-demo",
+    unread: { "client-demo": 0, e1: 0 },
+  },
+];
+
+const VISITES_DEMO = (() => {
+  const valeurs = [4, 7, 5, 9, 12, 8, 15];
+  return valeurs.map((count, i) => {
+    const d = new Date();
+    d.setDate(d.getDate() - (valeurs.length - 1 - i));
+    return {
+      id: `visite-${i}`,
+      date: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`,
+      count,
+      visiteurs: { e1: true, e2: true, e3: true, "client-demo": true },
+    };
+  });
+})();
+
 function Banniere({ onQuitter }) {
   return (
     <div
@@ -248,10 +288,18 @@ function Banniere({ onQuitter }) {
 }
 
 export default function DemoApp() {
-  const [vue, setVue] = useState("client");
-  const [onglet, setOnglet] = useState("accueil");
+  const params =
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search)
+      : new URLSearchParams();
+  const [vue, setVue] = useState(params.get("vue") === "admin" ? "admin" : "client");
+  const [onglet, setOnglet] = useState(params.get("onglet") || "accueil");
   const [demandes, setDemandes] = useState(DEMANDES_INITIALES);
+  const [conversations] = useState(CONVERSATIONS_DEMO);
   const [sheet, setSheet] = useState({ open: false, type: "depannage" });
+  const [nouveauMessageOpen, setNouveauMessageOpen] = useState(
+    params.get("nouveau") === "1"
+  );
   const [toast, setToast] = useState(null);
 
   const notifier = (texte) => {
@@ -319,6 +367,7 @@ export default function DemoApp() {
     { id: "carte", icon: MapIcon, label: "Carte" },
     { id: "electriciens", icon: Users, label: "Électriciens" },
     { id: "demandes", icon: ClipboardList, label: "Demandes" },
+    { id: "messages", icon: MessageCircle, label: "Messages" },
   ];
 
   const mesDemandes = demandes.filter((d) => d.clientId === client.id);
@@ -492,11 +541,26 @@ export default function DemoApp() {
             />
           )}
 
+          {vue === "client" && onglet === "messages" && (
+            <ListeConversations
+              conversations={conversations}
+              profil={client}
+              onOpen={(c) => {
+                const autreId = c.participants.find((id) => id !== client.id);
+                const nom = c.names?.[autreId] || "Membre";
+                notifier(`Conversation avec ${nom} (aperçu démo)`);
+              }}
+              onNouveau={() => setNouveauMessageOpen(true)}
+              onOpenProfile={(p) => notifier(`Profil de ${p.name} (démo)`)}
+            />
+          )}
+
           {vue === "admin" && (
             <DashboardPilotage
               users={utilisateursDemo}
               demandes={demandes}
               posts={[]}
+              visites={VISITES_DEMO}
               onOpenProfile={(p) => notifier(`Profil de ${p.name} (démo)`)}
               onAnnulerDemande={annuler}
               onTerminerDemande={terminer}
@@ -595,6 +659,17 @@ export default function DemoApp() {
             </button>
           </nav>
         )}
+
+        <NouveauMessageSheet
+          open={nouveauMessageOpen}
+          onClose={() => setNouveauMessageOpen(false)}
+          contacts={ELECTRICIENS}
+          profil={client}
+          onSelect={(e) => {
+            setNouveauMessageOpen(false);
+            notifier(`Nouveau message à ${e.name} (aperçu démo)`);
+          }}
+        />
 
         <DemandeSheet
           open={sheet.open}

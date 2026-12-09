@@ -149,14 +149,27 @@ export function toDateSafe(value) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-/** Un membre est « en ligne » s'il a donné signe de vie récemment. */
+/**
+ * Un membre est « en ligne » s'il a donné signe de vie récemment.
+ * On exige un `lastSeen` récent : un ancien `online: true` resté bloqué
+ * (applications précédentes) ne doit plus compter comme présent.
+ */
 export function estEnLigne(membre, seuilMinutes = 8) {
   if (!membre) return false;
   if (membre.demoEnLigne) return true;
-  if (!membre.online) return false;
+  if (membre.online === false) return false;
   const vu = toDateSafe(membre.lastSeen);
-  if (!vu) return membre.online === true;
+  if (!vu) return false;
   return Date.now() - vu.getTime() < seuilMinutes * MS_MINUTE;
+}
+
+/** Date locale au format AAAA-MM-JJ (utilisée pour les statistiques). */
+export function jourISO(date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date);
+  if (Number.isNaN(d.getTime())) return "";
+  const mois = String(d.getMonth() + 1).padStart(2, "0");
+  const jour = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${mois}-${jour}`;
 }
 
 export function disponiblePourIntervention(membre) {

@@ -83,8 +83,14 @@ import {
 } from "./client/EspaceClient";
 import DashboardPilotage from "./client/Pilotage";
 import {
+  ListeConversations,
+  NouveauMessageSheet,
+} from "./client/Messagerie";
+import {
   estEnLigne,
+  jourISO,
   normaliserVille,
+  toDateSafe,
 } from "./client/helpers";
 import {
   checkForUpdate,
@@ -184,6 +190,10 @@ export default function App() {
   const [demandeType, setDemandeType] = useState("depannage");
   const [demandesActives, setDemandesActives] = useState([]);
   const [demandesAssignees, setDemandesAssignees] = useState([]);
+  const [conversations, setConversations] = useState([]);
+  const [nouveauMessageOpen, setNouveauMessageOpen] = useState(false);
+  const [visites, setVisites] = useState([]);
+  const visiteEnvoyeeRef = useRef(false);
   const fileRef = useRef();
   const showNotifRef = useRef(null);
   const chatEndRef = useRef(null);
@@ -330,19 +340,104 @@ export default function App() {
 
   // Présence : un signe de vie toutes les deux minutes. Le tableau de bord
   // admin et la carte considèrent un membre « en ligne » s'il a été vu
-  // récemment (moins de 8 minutes).
+  // récemment (moins de 8 minutes). Quand l'application passe en arrière-plan,
+  // on le marque hors ligne pour ne pas gonfler le compteur.
   useEffect(() => {
     if (!user || !profile?.approved) return;
     const ref = doc(db, "users", user.uid);
-    const battre = () => {
+    const visible = () =>
+      typeof document === "undefined" || !document.hidden;
+    const battre = (force = false) => {
+      if (!force && !visible()) return;
       updateDoc(ref, { online: true, lastSeen: serverTimestamp() }).catch(
         () => {}
       );
     };
-    battre();
-    const timer = setInterval(battre, 120000);
-    return () => clearInterval(timer);
+    const surVisibilite = () => {
+      if (visible()) {
+        battre(true);
+      } else {
+        updateDoc(ref, { online: false }).catch(() => {});
+      }
+    };
+    battre(true);
+    const timer = setInterval(() => battre(false), 120000);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", surVisibilite);
+    }
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", surVisibilite);
+      }
+      updateDoc(ref, { online: false }).catch(() => {});
+    };
   }, [user, profile?.approved]);
+
+  // Une ouverture de l'application = une visite du jour (compteur + membre
+  // unique). Enregistré une seule fois par session.
+  useEffect(() => {
+    if (!user || !profile?.approved || visiteEnvoyeeRef.current) return;
+    visiteEnvoyeeRef.current = true;
+    const jour = jourISO();
+    setDoc(
+      doc(db, "visites", jour),
+      {
+        date: jour,
+        count: increment(1),
+        visiteurs: { [user.uid]: true },
+        lastAt: serverTimestamp(),
+      },
+      { merge: true }
+    ).catch((e) => console.log("visites:", e.code));
+  }, [user, profile?.approved]);
+
+  // Index des conversations : seules celles où je participe. Le tri par
+  // dernier message est fait côté client (pas d'index composite requis).
+  useEffect(() => {
+    if (!user || !profile?.approved) {
+      setConversations([]);
+      return;
+    }
+    const q = query(
+      collection(db, "conversations"),
+      where("participants", "array-contains", user.uid),
+      limit(100)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const data = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        data.sort((a, b) => {
+          const ta = toDateSafe(a.lastAt)?.getTime() || 0;
+          const tb = toDateSafe(b.lastAt)?.getTime() || 0;
+          return tb - ta;
+        });
+        setConversations(data);
+      },
+      (e) => console.log("conversations:", e.code)
+    );
+    return () => unsub();
+  }, [user, profile?.approved]);
+
+  // Statistiques de visites (admin uniquement, la règle le vérifie aussi).
+  useEffect(() => {
+    if (!user || profile?.role !== "admin") {
+      setVisites([]);
+      return;
+    }
+    const q = query(
+      collection(db, "visites"),
+      orderBy("date", "desc"),
+      limit(30)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => setVisites(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+      (e) => console.log("visites:", e.code)
+    );
+    return () => unsub();
+  }, [user, profile?.role]);
 
   // Demandes d'intervention : le client voit les siennes, l'électricien les
   // demandes ouvertes + celles qui lui sont attribuées, l'admin voit tout.
@@ -964,13 +1059,45 @@ export default function App() {
   const sendMessage = async () => {
     if (!newMsg.trim()) return;
     const key = [user.uid, chatWith.id].sort().join("_");
-    const text = newMsg;
-    await addDoc(collection(db, "messages", key, "chats"), {
-      from: user.uid,
-      text,
-      createdAt: serverTimestamp()
-    });
+    const text = newMsg.trim();
+    try {
+      await addDoc(collection(db, "messages", key, "chats"), {
+        from: user.uid,
+        text,
+        createdAt: serverTimestamp()
+      });
+    } catch (e) {
+      showNotif("Message non envoyé. Vérifie ta connexion.", "error");
+      return;
+    }
     setNewMsg("");
+
+    // Index de conversation : dernier message, heure, compteur non lu.
+    // Un échec ici (règles pas encore publiées) ne bloque pas l'envoi.
+    try {
+      await setDoc(
+        doc(db, "conversations", key),
+        {
+          participants: [user.uid, chatWith.id],
+          names: {
+            [user.uid]: profile.name || "Membre",
+            [chatWith.id]: chatWith.name || "Membre",
+          },
+          lastMessage: text.slice(0, 1000),
+          lastAt: serverTimestamp(),
+          lastSender: user.uid,
+          updatedAt: serverTimestamp(),
+          unread: {
+            [chatWith.id]: increment(1),
+            [user.uid]: 0,
+          },
+        },
+        { merge: true }
+      );
+    } catch (e) {
+      console.log("conversation index:", e.code);
+    }
+
     notifyUser({
       toUid: chatWith.id,
       title: profile.name || "Nouveau message",
@@ -979,12 +1106,43 @@ export default function App() {
     });
   };
 
+  // Ouvrir une discussion efface son compteur de non-lus.
+  const marquerConversationLue = (autreId) => {
+    if (!autreId) return;
+    const key = [user.uid, autreId].sort().join("_");
+    updateDoc(doc(db, "conversations", key), {
+      [`unread.${user.uid}`]: 0,
+    }).catch(() => {});
+  };
+
   const openChat = (u) => {
     setChatLimit(50);
     setChatWith(u);
     setViewProfile(null);
     setActiveTab("messages");
+    if (u?.id) marquerConversationLue(u.id);
   };
+
+  // Ouvre la discussion à partir de l'index des conversations. On retombe sur
+  // les noms enregistrés si le profil n'est pas (ou plus) chargé.
+  const ouvrirConversation = (c) => {
+    const autreId = (c.participants || []).find((id) => id !== user.uid);
+    const autre =
+      users.find((u) => u.id === autreId) || {
+        id: autreId,
+        name: c.names?.[autreId] || "Membre",
+        role: "electricien",
+        ville: "",
+      };
+    openChat(autre);
+  };
+
+  // Si un message arrive pendant que la conversation est ouverte, on la
+  // marque lue immédiatement (le message apparaît en haut de la liste).
+  useEffect(() => {
+    if (!user || !chatWith?.id) return;
+    marquerConversationLue(chatWith.id);
+  }, [user, chatWith?.id, messages.length]);
 
   const marquerNotifsLues = async () => {
     const aLire = notifications.filter(n => !n.read);
@@ -1206,12 +1364,6 @@ export default function App() {
   const pendingUsers = users.filter(u => !u.approved && u.role !== "admin");
   const pendingProfiles = users.filter(u => u.pendingProfile);
   const responsables = users.filter(u => u.responsable);
-  const approvedUsers = users.filter(
-    (u) =>
-      u.approved &&
-      u.id !== user.uid &&
-      (estAdmin || u.role !== "client")
-  );
   const villes = Array.from(
     new Set(
       electriciens
@@ -1229,6 +1381,19 @@ export default function App() {
     )
   ).sort((a, b) => a.localeCompare(b, "fr"));
   const nonLues = notifications.filter(n => !n.read).length;
+  const nonLuesConversations = conversations.reduce(
+    (total, c) => total + (c.unread?.[user.uid] || 0),
+    0
+  );
+
+  // Contacts proposés dans « Nouveau message » : un client écrit aux
+  // électriciens, un électricien peut écrire à tout le réseau validé.
+  const contactsMessage = users.filter((u) => {
+    if (!u.approved || u.id === user.uid) return false;
+    if (estClient) return u.role !== "client" && u.role !== "admin";
+    return true;
+  });
+
   const members = users.filter(
     (u) =>
       u.approved &&
@@ -1249,7 +1414,12 @@ export default function App() {
         { id: "carte", icon: MapIcon, label: "Carte" },
         { id: "membres", icon: Users, label: "Électriciens" },
         { id: "demandes", icon: ClipboardList, label: "Demandes" },
-        { id: "messages", icon: MessageCircle, label: "Messages" },
+        {
+          id: "messages",
+          icon: MessageCircle,
+          label: "Messages",
+          badge: nonLuesConversations,
+        },
       ]
     : [
         { id: "feed", icon: Home, label: "Accueil" },
@@ -1257,7 +1427,12 @@ export default function App() {
         ...(estElectricien
           ? [{ id: "interventions", icon: Wrench, label: "Interventions" }]
           : []),
-        { id: "messages", icon: MessageCircle, label: "Messages" },
+        {
+          id: "messages",
+          icon: MessageCircle,
+          label: "Messages",
+          badge: nonLuesConversations,
+        },
         { id: "outils", icon: Wrench, label: "Outils" },
         ...(estAdmin
           ? [
@@ -1959,6 +2134,7 @@ export default function App() {
               users={users}
               demandes={demandes}
               posts={posts}
+              visites={visites}
               onOpenProfile={setViewProfile}
               onAnnulerDemande={annulerDemande}
               onTerminerDemande={terminerDemande}
@@ -1967,59 +2143,16 @@ export default function App() {
 
           {/* ---------------- Messages ---------------- */}
           {activeTab === "messages" && !chatWith && (
-            <div className="eb-fade" style={{ padding: "16px 14px 0" }}>
-              <SectionTitle
-                action={<Badge tone="neutral">{approvedUsers.length}</Badge>}
-              >
-                Messages
-              </SectionTitle>
-
-              {approvedUsers.length === 0 ? (
-                <EmptyState
-                  icon={<MessageCircle size={22} />}
-                  title="Personne à contacter"
-                  text="Les autres membres apparaîtront ici une fois leur compte validé."
-                />
-              ) : (
-                approvedUsers.map(u => (
-                  <Card
-                    key={u.id}
-                    hover
-                    onClick={() => openChat(u)}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 12,
-                      padding: 12,
-                      marginBottom: 8,
-                      cursor: "pointer",
-                    }}
-                  >
-                    <Avatar name={u.name} size={44} />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ ...T.bodyStrong, color: C.text }}>{u.name}</div>
-                      <div style={{ ...T.caption, color: C.muted, marginTop: 2 }}>
-                        {u.specialite || "Électricien"}
-                      </div>
-                    </div>
-                    <div
-                      style={{
-                        width: 34,
-                        height: 34,
-                        borderRadius: "50%",
-                        background: C.accentSoft,
-                        border: `1px solid ${C.accentBorder}`,
-                        display: "grid",
-                        placeItems: "center",
-                        color: C.accent,
-                      }}
-                    >
-                      <MessageCircle size={15} />
-                    </div>
-                  </Card>
-                ))
-              )}
-            </div>
+            <ListeConversations
+              conversations={conversations}
+              profil={profile}
+              onOpen={ouvrirConversation}
+              onNouveau={() => setNouveauMessageOpen(true)}
+              onOpenProfile={(u) => {
+                const complet = users.find((x) => x.id === u.id);
+                if (complet) setViewProfile(complet);
+              }}
+            />
           )}
 
           {activeTab === "messages" && chatWith && (
@@ -2598,7 +2731,7 @@ export default function App() {
             borderTop: `1px solid ${C.border}`,
           }}
         >
-          {tabs.map(({ id, icon: Icon, label }) => {
+          {tabs.map(({ id, icon: Icon, label, badge }) => {
             const active = activeTab === id;
             return (
               <button
@@ -2627,7 +2760,32 @@ export default function App() {
                   cursor: "pointer",
                 }}
               >
-                <Icon size={20} strokeWidth={active ? 2.4 : 1.9} />
+                <div style={{ position: "relative", display: "grid" }}>
+                  <Icon size={20} strokeWidth={active ? 2.4 : 1.9} />
+                  {badge > 0 && (
+                    <span
+                      style={{
+                        position: "absolute",
+                        top: -5,
+                        right: -10,
+                        minWidth: 15,
+                        height: 15,
+                        padding: "0 4px",
+                        borderRadius: 999,
+                        background: C.danger,
+                        color: "#fff",
+                        fontSize: 9,
+                        fontWeight: 800,
+                        lineHeight: 1,
+                        display: "grid",
+                        placeItems: "center",
+                        border: `2px solid ${C.bg}`,
+                      }}
+                    >
+                      {badge > 9 ? "9+" : badge}
+                    </span>
+                  )}
+                </div>
                 {label}
               </button>
             );
@@ -2642,6 +2800,17 @@ export default function App() {
         profil={profile}
         initialType={demandeType}
         onSubmit={creerDemande}
+      />
+
+      <NouveauMessageSheet
+        open={nouveauMessageOpen}
+        onClose={() => setNouveauMessageOpen(false)}
+        contacts={contactsMessage}
+        profil={profile}
+        onSelect={(u) => {
+          setNouveauMessageOpen(false);
+          openChat(u);
+        }}
       />
 
       <ProfileSheet
