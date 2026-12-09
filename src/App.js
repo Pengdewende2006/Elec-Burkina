@@ -1431,6 +1431,10 @@ export default function App() {
           .includes(search.trim().toLowerCase()))
   );
 
+  // Demandes encore ouvertes : affichées sur la carte de l'électricien pour
+  // qu'il repère les interventions proches de lui.
+  const demandesOuvertes = demandes.filter((d) => d.statut === "ouverte");
+
   const tabs = estClient
     ? [
         { id: "feed", icon: Home, label: "Accueil" },
@@ -1446,6 +1450,9 @@ export default function App() {
       ]
     : [
         { id: "feed", icon: Home, label: "Accueil" },
+        ...(estElectricien
+          ? [{ id: "carte", icon: MapIcon, label: "Carte" }]
+          : []),
         { id: "membres", icon: Users, label: "Membres" },
         ...(estElectricien
           ? [{ id: "interventions", icon: Wrench, label: "Interventions" }]
@@ -2058,7 +2065,7 @@ export default function App() {
             </div>
           )}
 
-          {/* ---------------- Carte des électriciens ---------------- */}
+          {/* ---------------- Carte des électriciens (client) ---------------- */}
           {activeTab === "carte" && estClient && (
             <div className="eb-fade" style={{ padding: "16px 14px 0" }}>
               <SectionTitle
@@ -2119,6 +2126,69 @@ export default function App() {
                 >
                   Personne n'est en ligne pour le moment. Créez quand même votre
                   demande : les électriciens la verront à leur connexion.
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ---------------- Carte des interventions (électricien) ---------------- */}
+          {activeTab === "carte" && estElectricien && (
+            <div className="eb-fade" style={{ padding: "16px 14px 0" }}>
+              <SectionTitle
+                action={
+                  <Badge tone="accent" icon={<Zap size={11} />}>
+                    {demandesOuvertes.length} ouverte
+                    {demandesOuvertes.length > 1 ? "s" : ""}
+                  </Badge>
+                }
+              >
+                Demandes autour de vous
+              </SectionTitle>
+              <p style={{ ...T.small, color: C.muted, margin: "0 0 12px" }}>
+                Les points rouges sont des dépannages, les points orange des
+                installations. Appuyez sur un point pour lire la demande, puis
+                ouvrez-la pour l'accepter.
+              </p>
+              <CarteElectriciens
+                profil={profile}
+                electriciens={electriciens.filter((u) => u.id !== user.uid)}
+                demandes={demandesOuvertes}
+                onOpenProfile={setViewProfile}
+                onMessage={openChat}
+                onOpenDemande={() => setActiveTab("interventions")}
+                hauteur={400}
+              />
+              <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
+                <Button
+                  full
+                  icon={<Wrench size={16} />}
+                  onClick={() => setActiveTab("interventions")}
+                >
+                  Voir les interventions
+                </Button>
+                <Button
+                  variant="secondary"
+                  full
+                  icon={<Users size={16} />}
+                  onClick={() => setActiveTab("membres")}
+                >
+                  Électriciens
+                </Button>
+              </div>
+              {demandesOuvertes.length === 0 && (
+                <div
+                  style={{
+                    marginTop: 12,
+                    padding: "10px 12px",
+                    borderRadius: R.md,
+                    background: C.accentSoft,
+                    border: `1px solid ${C.accentBorder}`,
+                    ...T.caption,
+                    color: C.accent,
+                  }}
+                >
+                  Aucune demande ouverte pour le moment. Les nouvelles demandes
+                  de votre ville apparaîtront ici automatiquement.
                 </div>
               )}
             </div>

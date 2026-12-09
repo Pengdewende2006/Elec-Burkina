@@ -293,7 +293,10 @@ export default function DemoApp() {
     typeof window !== "undefined"
       ? new URLSearchParams(window.location.search)
       : new URLSearchParams();
-  const [vue, setVue] = useState(params.get("vue") === "admin" ? "admin" : "client");
+  const vueParam = params.get("vue");
+  const [vue, setVue] = useState(
+    ["admin", "electricien"].includes(vueParam) ? vueParam : "client"
+  );
   const [onglet, setOnglet] = useState(params.get("onglet") || "accueil");
   const [demandes, setDemandes] = useState(DEMANDES_INITIALES);
   const [conversations] = useState(CONVERSATIONS_DEMO);
@@ -312,6 +315,7 @@ export default function DemoApp() {
   };
 
   const client = CLIENTS[0];
+  const electricienDemo = ELECTRICIENS[0];
   const utilisateursDemo = [...ELECTRICIENS, ...CLIENTS];
 
   const creerDemande = async (d) => {
@@ -374,6 +378,11 @@ export default function DemoApp() {
     { id: "messages", icon: MessageCircle, label: "Messages" },
   ];
 
+  const ongletsElectricien = [
+    { id: "carte", icon: MapIcon, label: "Carte" },
+    { id: "membres", icon: Users, label: "Membres" },
+  ];
+
   const mesDemandes = demandes.filter((d) => d.clientId === client.id);
 
   return (
@@ -427,20 +436,44 @@ export default function DemoApp() {
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-            <Avatar name={vue === "client" ? client.name : "Admin"} size={36} ring />
+            <Avatar
+              name={
+                vue === "client"
+                  ? client.name
+                  : vue === "electricien"
+                    ? electricienDemo.name
+                    : "Admin"
+              }
+              size={36}
+              ring
+            />
             <div>
               <div style={{ ...T.smallStrong, color: C.text }}>
-                {vue === "client" ? client.name : "Administrateur"}
+                {vue === "client"
+                  ? client.name
+                  : vue === "electricien"
+                    ? electricienDemo.name
+                    : "Administrateur"}
               </div>
               <div style={{ ...T.caption, color: C.faint }}>
-                {vue === "client" ? "Espace client" : "Pilotage"}
+                {vue === "client"
+                  ? "Espace client"
+                  : vue === "electricien"
+                    ? "Espace électricien"
+                    : "Pilotage"}
               </div>
             </div>
           </div>
           <button
             onClick={() => {
-              setVue(vue === "client" ? "admin" : "client");
-              setOnglet("accueil");
+              const suivant =
+                vue === "client"
+                  ? "electricien"
+                  : vue === "electricien"
+                    ? "admin"
+                    : "client";
+              setVue(suivant);
+              setOnglet(suivant === "electricien" ? "carte" : "accueil");
             }}
             className="eb-btn"
             style={{
@@ -458,7 +491,11 @@ export default function DemoApp() {
             }}
           >
             <ArrowLeftRight size={13} />
-            {vue === "client" ? "Vue admin" : "Vue client"}
+            {vue === "client"
+              ? "Vue électricien"
+              : vue === "electricien"
+                ? "Vue admin"
+                : "Vue client"}
           </button>
         </header>
 
@@ -559,6 +596,59 @@ export default function DemoApp() {
             />
           )}
 
+          {vue === "electricien" && onglet === "carte" && (
+            <div className="eb-fade" style={{ padding: "16px 14px 0" }}>
+              <SectionTitle
+                action={
+                  <Badge tone="accent">
+                    {demandes.filter((d) => d.statut === "ouverte").length}{" "}
+                    ouvertes
+                  </Badge>
+                }
+              >
+                Demandes autour de vous
+              </SectionTitle>
+              <p style={{ ...T.small, color: C.muted, margin: "0 0 12px" }}>
+                Les points rouges sont des dépannages, les points orange des
+                installations. Appuyez sur un point pour lire la demande.
+              </p>
+              <CarteElectriciens
+                profil={electricienDemo}
+                electriciens={ELECTRICIENS.filter(
+                  (e) => e.id !== electricienDemo.id
+                )}
+                demandes={demandes.filter((d) => d.statut === "ouverte")}
+                onOpenProfile={(p) => notifier(`Profil de ${p.name} (démo)`)}
+                onMessage={(p) => notifier(`Message à ${p.name} — aperçu démo`)}
+                onOpenDemande={() => notifier("Demande ouverte (aperçu démo)")}
+                hauteur={420}
+              />
+            </div>
+          )}
+
+          {vue === "electricien" && onglet === "membres" && (
+            <div className="eb-fade" style={{ padding: "16px 14px 0" }}>
+              <SectionTitle
+                action={<Badge tone="neutral">{ELECTRICIENS.length - 1}</Badge>}
+              >
+                Membres
+              </SectionTitle>
+              {ELECTRICIENS.filter((e) => e.id !== electricienDemo.id).map(
+                (e) => (
+                  <ElectricienCard
+                    key={e.id}
+                    electricien={e}
+                    profil={electricienDemo}
+                    onOpenProfile={(p) => notifier(`Profil de ${p.name} (démo)`)}
+                    onMessage={(p) =>
+                      notifier(`Message à ${p.name} — aperçu démo`)
+                    }
+                  />
+                )
+              )}
+            </div>
+          )}
+
           {vue === "admin" && (
             <DashboardPilotage
               users={utilisateursDemo}
@@ -572,7 +662,7 @@ export default function DemoApp() {
           )}
         </main>
 
-        {vue === "client" ? (
+        {vue !== "admin" ? (
           <nav
             style={{
               position: "fixed",
@@ -591,7 +681,7 @@ export default function DemoApp() {
               borderTop: `1px solid ${C.border}`,
             }}
           >
-            {ongletsClient.map(({ id, icon: Icon, label }) => {
+            {(vue === "electricien" ? ongletsElectricien : ongletsClient).map(({ id, icon: Icon, label }) => {
               const actif = onglet === id;
               return (
                 <button

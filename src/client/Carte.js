@@ -10,6 +10,7 @@ import {
   formatDistance,
   estEnLigne,
   disponiblePourIntervention,
+  TYPES_DEMANDE,
 } from "./helpers";
 
 // Marqueur dessiné en HTML : évite les icônes PNG de Leaflet qui ne se
@@ -40,6 +41,21 @@ function marqueur({ enLigne, disponible, verified, moi, nom }) {
     iconAnchor: [17, 17],
     popupAnchor: [0, -15],
     title: nom,
+  });
+}
+
+function marqueurDemande({ type }) {
+  const couleur = type === "installation" ? C.accent : C.danger;
+  return L.divIcon({
+    className: "eb-map-marker",
+    html: `
+      <div style="position:relative;width:34px;height:34px;display:grid;place-items:center">
+        <span style="position:absolute;inset:0;border-radius:50%;background:${couleur};opacity:.22;animation:ebPulse 2s ease-out infinite"></span>
+        <span style="position:relative;width:28px;height:28px;border-radius:9px;background:${couleur};border:3px solid #070b14;box-shadow:0 4px 12px rgba(0,0,0,.55);display:grid;place-items:center;color:#070b14;font:800 14px 'Inter',sans-serif">!</span>
+      </div>`,
+    iconSize: [34, 34],
+    iconAnchor: [17, 17],
+    popupAnchor: [0, -15],
   });
 }
 
@@ -152,11 +168,100 @@ function PopupPersonne({ personne, distance, onOpenProfile, onMessage, moi }) {
   );
 }
 
+function PopupDemande({ demande, distance, onOpenDemande }) {
+  const type = TYPES_DEMANDE[demande.type] || TYPES_DEMANDE.depannage;
+  return (
+    <div style={{ minWidth: 200, fontFamily: "'Inter', system-ui, sans-serif" }}>
+      <div style={{ fontWeight: 700, fontSize: 13.5, color: "#0e1728" }}>
+        {type.label}
+      </div>
+      <div style={{ fontSize: 11.5, color: "#54637a", marginTop: 2 }}>
+        {[demande.quartier, demande.ville].filter(Boolean).join(", ") ||
+          "Position approximative"}
+      </div>
+      {demande.description && (
+        <div
+          style={{
+            fontSize: 11.5,
+            color: "#54637a",
+            marginTop: 4,
+            display: "-webkit-box",
+            WebkitLineClamp: 2,
+            WebkitBoxOrient: "vertical",
+            overflow: "hidden",
+          }}
+        >
+          {demande.description}
+        </div>
+      )}
+      <div style={{ display: "flex", gap: 4, marginTop: 6, flexWrap: "wrap" }}>
+        <span
+          style={{
+            fontSize: 10,
+            fontWeight: 700,
+            padding: "2px 6px",
+            borderRadius: 99,
+            background: "#fef3c7",
+            color: "#b45309",
+          }}
+        >
+          {demande.clientName || "Client"}
+        </span>
+        <span
+          style={{
+            fontSize: 10,
+            fontWeight: 700,
+            padding: "2px 6px",
+            borderRadius: 99,
+            background:
+              demande.type === "installation" ? "#dbeafe" : "#fee2e2",
+            color: demande.type === "installation" ? "#1d4ed8" : "#b91c1c",
+          }}
+        >
+          {type.label}
+        </span>
+        {distance != null && (
+          <span
+            style={{
+              fontSize: 10,
+              fontWeight: 700,
+              padding: "2px 6px",
+              borderRadius: 99,
+              background: "#e0e7ff",
+              color: "#3730a3",
+            }}
+          >
+            {formatDistance(distance)}
+          </span>
+        )}
+      </div>
+      <button
+        onClick={() => onOpenDemande?.(demande)}
+        style={{
+          width: "100%",
+          marginTop: 8,
+          border: "none",
+          borderRadius: 8,
+          background: "#f59e0b",
+          color: "#141005",
+          font: "700 11px 'Inter',sans-serif",
+          padding: "6px 8px",
+          cursor: "pointer",
+        }}
+      >
+        Voir la demande
+      </button>
+    </div>
+  );
+}
+
 export default function CarteElectriciens({
   profil,
   electriciens = [],
+  demandes = [],
   onOpenProfile,
   onMessage,
+  onOpenDemande,
   hauteur = 300,
   afficherListe = false,
 }) {
@@ -173,9 +278,25 @@ export default function CarteElectriciens({
     [electriciens, moi]
   );
 
+  const demandesPoints = useMemo(
+    () =>
+      demandes
+        .map((d) => ({
+          ...d,
+          _position: positionDe(d),
+          _distance: distanceKm(moi, positionDe(d)),
+        }))
+        .filter((d) => d._position),
+    [demandes, moi]
+  );
+
   const points = useMemo(
-    () => [moi, ...personnes.map((p) => p._position)].filter(Boolean),
-    [moi, personnes]
+    () => [
+      moi,
+      ...personnes.map((p) => p._position),
+      ...demandesPoints.map((d) => d._position),
+    ].filter(Boolean),
+    [moi, personnes, demandesPoints]
   );
 
   const centre = moi || points[0] || { lat: 12.3714, lng: -1.5197 };
@@ -193,8 +314,8 @@ export default function CarteElectriciens({
           color: C.faint,
         }}
       >
-        Aucune position connue pour le moment. Les électriciens apparaîtront ici
-        dès qu'ils auront renseigné leur ville.
+        Aucune position connue pour le moment. Les membres et les demandes
+        apparaîtront ici dès qu'une ville aura été renseignée.
       </div>
     );
   }
@@ -251,6 +372,21 @@ export default function CarteElectriciens({
                   distance={p._distance}
                   onOpenProfile={onOpenProfile}
                   onMessage={onMessage}
+                />
+              </Popup>
+            </Marker>
+          ))}
+          {demandesPoints.map((d) => (
+            <Marker
+              key={`demande-${d.id}`}
+              position={[d._position.lat, d._position.lng]}
+              icon={marqueurDemande({ type: d.type })}
+            >
+              <Popup>
+                <PopupDemande
+                  demande={d}
+                  distance={d._distance}
+                  onOpenDemande={onOpenDemande}
                 />
               </Popup>
             </Marker>
