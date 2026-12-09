@@ -86,11 +86,16 @@ import {
   ListeConversations,
   NouveauMessageSheet,
 } from "./client/Messagerie";
+import CompletionProfil from "./client/CompletionProfil";
 import {
   estEnLigne,
   jourISO,
   normaliserVille,
+  specialiteCanonique,
   toDateSafe,
+  villeCanonique,
+  SPECIALITES,
+  VILLES_NOMS,
 } from "./client/helpers";
 import {
   checkForUpdate,
@@ -114,6 +119,7 @@ import {
   Button,
   IconButton,
   Field,
+  Select,
   TextArea,
   Card,
   Badge,
@@ -905,6 +911,16 @@ export default function App() {
     }
   };
 
+  // Régularisation de la ville / spécialité des comptes existants.
+  const completerProfil = async ({ ville, specialite }) => {
+    const donnees = { ville };
+    if (profile.role !== "client" && profile.role !== "admin") {
+      donnees.specialite = specialite;
+    }
+    await updateDoc(doc(db, "users", user.uid), donnees);
+    showNotif("Profil complété, merci !");
+  };
+
   // Candidature à une mission (Lot 2).
   const applyToMission = async (post, message) => {
     const uid = user.uid;
@@ -1340,6 +1356,13 @@ export default function App() {
   const estClient = profile.role === "client";
   const estAdmin = profile.role === "admin";
   const estElectricien = !estClient && !estAdmin;
+
+  // Les comptes existants dont la ville / spécialité a été saisie librement
+  // doivent choisir une valeur officielle à leur prochaine ouverture.
+  const besoinCompletion =
+    !estAdmin &&
+    (!villeCanonique(profile.ville) ||
+      (estElectricien && !specialiteCanonique(profile.specialite)));
 
   const electriciens = users.filter(
     (u) => u.approved && u.role !== "client"
@@ -2802,6 +2825,12 @@ export default function App() {
         onSubmit={creerDemande}
       />
 
+      <CompletionProfil
+        open={besoinCompletion}
+        profil={profile}
+        onSave={completerProfil}
+      />
+
       <NouveauMessageSheet
         open={nouveauMessageOpen}
         onClose={() => setNouveauMessageOpen(false)}
@@ -3560,25 +3589,37 @@ function ProfileSheet({
               style={{ marginBottom: 12 }}
               inputStyle={{ height: 44 }}
             />
-            <Field
+            <Select
               label="Ville"
               icon={<MapPin size={16} />}
-              placeholder="Ouagadougou"
+              placeholder="Choisir une ville…"
               value={form.ville}
               onChange={(e) => setForm({ ...form, ville: e.target.value })}
               style={{ marginBottom: 12 }}
-              inputStyle={{ height: 44 }}
-            />
+              selectStyle={{ height: 44 }}
+            >
+              {VILLES_NOMS.map((v) => (
+                <option key={v} value={v}>
+                  {v}
+                </option>
+              ))}
+            </Select>
             {person.role !== "client" && (
-              <Field
+              <Select
                 label="Spécialité"
                 icon={<Briefcase size={16} />}
-                placeholder="Installation, dépannage…"
+                placeholder="Choisir une spécialité…"
                 value={form.specialite}
                 onChange={(e) => setForm({ ...form, specialite: e.target.value })}
                 style={{ marginBottom: 12 }}
-                inputStyle={{ height: 44 }}
-              />
+                selectStyle={{ height: 44 }}
+              >
+                {SPECIALITES.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </Select>
             )}
             <Field
               label="Téléphone"
@@ -4593,10 +4634,10 @@ function AuthScreen({
   const estClient = registerData.role === "client";
   const fields = [
     { key: "name", label: "Nom complet", type: "text", icon: <User size={16} />, placeholder: estClient ? "Ex. Ouédraogo Awa" : "Ex. Ouédraogo Issa" },
-    { key: "ville", label: "Ville", type: "text", icon: <MapPin size={16} />, placeholder: "Ouagadougou" },
+    { key: "ville", label: "Ville", icon: <MapPin size={16} />, select: true, options: VILLES_NOMS, placeholder: "Choisir une ville…" },
     ...(estClient
       ? []
-      : [{ key: "specialite", label: "Spécialité", type: "text", icon: <Briefcase size={16} />, placeholder: "Installation, dépannage…" }]),
+      : [{ key: "specialite", label: "Spécialité", icon: <Briefcase size={16} />, select: true, options: SPECIALITES, placeholder: "Choisir une spécialité…" }]),
     { key: "phone", label: "Téléphone", type: "tel", icon: <Phone size={16} />, placeholder: "+226 70 00 00 00" },
     { key: "email", label: "Email", type: "email", icon: <Mail size={16} />, placeholder: "ton@email.com" },
     { key: "password", label: "Mot de passe", type: "password", icon: <Lock size={16} />, placeholder: "••••••••" }
@@ -4828,18 +4869,40 @@ function AuthScreen({
                   );
                 })}
               </div>
-              {fields.map(({ key, label, type, icon, placeholder }) => (
-                <Field
-                  key={key}
-                  label={label}
-                  type={type}
-                  icon={icon}
-                  placeholder={placeholder}
-                  value={registerData[key]}
-                  onChange={e => setRegisterData({ ...registerData, [key]: e.target.value })}
-                  style={{ marginBottom: 12 }}
-                />
-              ))}
+              {fields.map(({ key, label, type, icon, placeholder, select, options }) =>
+                select ? (
+                  <Select
+                    key={key}
+                    label={label}
+                    icon={icon}
+                    placeholder={placeholder}
+                    value={registerData[key]}
+                    onChange={(e) =>
+                      setRegisterData({ ...registerData, [key]: e.target.value })
+                    }
+                    style={{ marginBottom: 12 }}
+                  >
+                    {(options || []).map((o) => (
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
+                    ))}
+                  </Select>
+                ) : (
+                  <Field
+                    key={key}
+                    label={label}
+                    type={type}
+                    icon={icon}
+                    placeholder={placeholder}
+                    value={registerData[key]}
+                    onChange={e =>
+                      setRegisterData({ ...registerData, [key]: e.target.value })
+                    }
+                    style={{ marginBottom: 12 }}
+                  />
+                )
+              )}
               <Button
                 full
                 size="lg"

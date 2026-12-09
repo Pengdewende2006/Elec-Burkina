@@ -1,5 +1,5 @@
 import React from "react";
-import { Loader2, AlertCircle, CheckCircle2 } from "lucide-react";
+import { Loader2, AlertCircle, CheckCircle2, ChevronDown } from "lucide-react";
 import {
   C,
   T,
@@ -277,6 +277,93 @@ export function Field({ label, icon, hint, style, inputStyle, ...rest }) {
             ...inputStyle,
           }}
         />
+      </div>
+      {hint && (
+        <span style={{ ...T.caption, color: C.faint, display: "block", marginTop: 6 }}>
+          {hint}
+        </span>
+      )}
+    </label>
+  );
+}
+
+export function Select({
+  label,
+  icon,
+  hint,
+  placeholder,
+  style,
+  selectStyle,
+  children,
+  ...rest
+}) {
+  return (
+    <label style={{ display: "block", ...style }}>
+      {label && (
+        <span
+          style={{
+            ...T.label,
+            color: C.muted,
+            display: "block",
+            marginBottom: 7,
+          }}
+        >
+          {label}
+        </span>
+      )}
+      <div style={{ position: "relative" }}>
+        {icon && (
+          <span
+            style={{
+              position: "absolute",
+              left: 13,
+              top: "50%",
+              transform: "translateY(-50%)",
+              color: C.faint,
+              display: "flex",
+              pointerEvents: "none",
+            }}
+          >
+            {icon}
+          </span>
+        )}
+        <select
+          className="eb-input"
+          {...rest}
+          style={{
+            width: "100%",
+            height: 46,
+            background: C.surfaceAlt,
+            border: `1px solid ${C.border}`,
+            borderRadius: R.md,
+            padding: icon ? "0 38px 0 40px" : "0 38px 0 14px",
+            color: C.text,
+            fontFamily: "'Inter', system-ui, sans-serif",
+            fontSize: 14.5,
+            outline: "none",
+            appearance: "none",
+            WebkitAppearance: "none",
+            cursor: "pointer",
+            transition: "border-color .16s ease, box-shadow .16s ease",
+            ...selectStyle,
+          }}
+        >
+          {placeholder && <option value="">{placeholder}</option>}
+          {children}
+        </select>
+        <span
+          style={{
+            position: "absolute",
+            right: 13,
+            top: "50%",
+            transform: "translateY(-50%)",
+            color: C.faint,
+            display: "flex",
+            pointerEvents: "none",
+          }}
+        >
+          <ChevronDown size={16} />
+        </span>
       </div>
       {hint && (
         <span style={{ ...T.caption, color: C.faint, display: "block", marginTop: 6 }}>

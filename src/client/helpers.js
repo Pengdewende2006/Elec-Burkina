@@ -6,6 +6,8 @@ export const VILLES = {
   bobo: { lat: 11.1771, lng: -4.2979 },
   "bobo-dioulasso": { lat: 11.1771, lng: -4.2979 },
   koudougou: { lat: 12.2526, lng: -2.3627 },
+  koupela: { lat: 12.1786, lng: -0.3547 },
+  zorgho: { lat: 12.2483, lng: -0.6156 },
   ouahigouya: { lat: 13.5833, lng: -2.4167 },
   banfora: { lat: 10.6333, lng: -4.7667 },
   kaya: { lat: 13.0917, lng: -1.0844 },
@@ -47,6 +49,8 @@ export const VILLES_NOMS = [
   "Ouagadougou",
   "Bobo-Dioulasso",
   "Koudougou",
+  "Koupéla",
+  "Zorgho",
   "Ouahigouya",
   "Banfora",
   "Kaya",
@@ -91,6 +95,35 @@ export function normaliserVille(ville = "") {
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/[^a-z0-9' -]/g, "")
     .replace(/\s+/g, " ");
+}
+
+/** Spécialités proposées à l'inscription et à la régularisation des profils. */
+export const SPECIALITES = [
+  "Électricité générale",
+  "Installation bâtiment",
+  "Dépannage",
+  "Tableaux électriques",
+  "Solaire et batteries",
+  "Froid et climatisation",
+  "Éclairage et domotique",
+  "Maintenance industrielle",
+  "Réseaux et câblage",
+  "Groupes électrogènes",
+  "Vidéosurveillance",
+];
+
+/** Renvoie le nom officiel de la ville, ou "" si la saisie n'est pas reconnue. */
+export function villeCanonique(ville = "") {
+  const cle = normaliserVille(ville);
+  if (!cle) return "";
+  return VILLES_NOMS.find((v) => normaliserVille(v) === cle) || "";
+}
+
+/** Renvoie le nom officiel de la spécialité, ou "" si inconnue. */
+export function specialiteCanonique(specialite = "") {
+  const cle = normaliserVille(specialite);
+  if (!cle) return "";
+  return SPECIALITES.find((s) => normaliserVille(s) === cle) || "";
 }
 
 export function villeConnue(ville = "") {

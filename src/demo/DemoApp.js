@@ -29,6 +29,7 @@ import {
   ListeConversations,
   NouveauMessageSheet,
 } from "../client/Messagerie";
+import CompletionProfil from "../client/CompletionProfil";
 
 const MAINTENANT = Date.now();
 const ilYa = (minutes) => new Date(MAINTENANT - minutes * 60 * 1000);
@@ -44,7 +45,7 @@ const ELECTRICIENS = [
     lastSeen: ilYa(2),
     disponible: true,
     ville: "Ouagadougou",
-    specialite: "Dépannage et tableaux",
+    specialite: "Dépannage",
     phone: "+226 70 11 22 33",
     position: { lat: 12.368, lng: -1.517 },
     dimzagreUses: 14,
@@ -299,6 +300,9 @@ export default function DemoApp() {
   const [sheet, setSheet] = useState({ open: false, type: "depannage" });
   const [nouveauMessageOpen, setNouveauMessageOpen] = useState(
     params.get("nouveau") === "1"
+  );
+  const [completionForcee, setCompletionForcee] = useState(
+    params.get("completion") === "1"
   );
   const [toast, setToast] = useState(null);
 
@@ -659,6 +663,19 @@ export default function DemoApp() {
             </button>
           </nav>
         )}
+
+        <CompletionProfil
+          open={completionForcee}
+          profil={{
+            ...ELECTRICIENS[0],
+            ville: "ouaga",
+            specialite: "Installation",
+          }}
+          onSave={async ({ ville, specialite }) => {
+            setCompletionForcee(false);
+            notifier(`Ville : ${ville} · Spécialité : ${specialite} (démo)`);
+          }}
+        />
 
         <NouveauMessageSheet
           open={nouveauMessageOpen}

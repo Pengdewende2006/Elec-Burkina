@@ -57,14 +57,17 @@ service cloud.firestore {
       // publiques : il dépose une demande dans `pendingProfile`, que
       // l'administrateur valide (ou refuse) ensuite. Seuls les champs
       // techniques (tokens de notification, présence) restent modifiables
-      // directement. Un membre ne peut jamais s'auto-approuver, changer son
-      // rôle, son badge vérifié ni ses responsabilités.
+      // directement, ainsi que la ville et la spécialité pour permettre la
+      // régularisation des comptes anciens (listes officielles dans l'app).
+      // Un membre ne peut jamais s'auto-approuver, changer son rôle, son
+      // badge vérifié ni ses responsabilités.
       allow update: if (
         isSelf(uid)
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly([
                'pendingProfile', 'fcmTokens', 'online', 'lastSeen',
-               'disponible', 'position', 'dimzagreUses', 'dimzagreLastUsed'
+               'disponible', 'position', 'dimzagreUses', 'dimzagreLastUsed',
+               'ville', 'specialite'
              ])
         && (
           !request.resource.data.diff(resource.data).affectedKeys()
@@ -123,6 +126,23 @@ service cloud.firestore {
           || (
             request.resource.data.dimzagreUses is int
             && request.resource.data.dimzagreUses >= 0
+          )
+        )
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(['ville'])
+          || (
+            request.resource.data.ville is string
+            && request.resource.data.ville.size() > 0
+            && request.resource.data.ville.size() <= 80
+          )
+        )
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(['specialite'])
+          || (
+            request.resource.data.specialite is string
+            && request.resource.data.specialite.size() <= 80
           )
         )
       ) || (

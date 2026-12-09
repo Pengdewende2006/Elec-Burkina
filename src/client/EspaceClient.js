@@ -24,12 +24,14 @@ import {
   EmptyState,
   Field,
   SectionTitle,
+  Select,
   Sheet,
   TextArea,
 } from "../ui";
 import {
   STATUTS_DEMANDE,
   TYPES_DEMANDE,
+  VILLES_NOMS,
   formatDistance,
   estEnLigne,
   disponiblePourIntervention,
@@ -544,14 +546,20 @@ export function DemandeSheet({ open, onClose, profil, initialType = "depannage",
         />
 
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 12 }}>
-          <Field
+          <Select
             label="Ville"
             icon={<MapPin size={15} />}
-            placeholder="Ouagadougou"
+            placeholder="Choisir…"
             value={form.ville}
             onChange={(e) => setForm({ ...form, ville: e.target.value })}
-            inputStyle={{ height: 44 }}
-          />
+            selectStyle={{ height: 44 }}
+          >
+            {VILLES_NOMS.map((v) => (
+              <option key={v} value={v}>
+                {v}
+              </option>
+            ))}
+          </Select>
           <Field
             label="Quartier"
             placeholder="Ex. Tanghin"

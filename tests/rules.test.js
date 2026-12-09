@@ -1081,3 +1081,27 @@ test("l'administrateur peut lire les statistiques de visites", async () => {
   await assertSucceeds(getDoc(doc(adminDb(), "visites", JOUR)));
 });
 
+/* ------------------------ Régularisation des profils ------------------------ */
+
+test("un membre peut régulariser sa ville et sa spécialité", async () => {
+  await assertSucceeds(
+    updateDoc(doc(dbFor("alice"), "users", "alice"), {
+      ville: "Koudougou",
+      specialite: "Dépannage",
+    })
+  );
+});
+
+test("une ville vide est refusée lors de la régularisation", async () => {
+  await assertFails(
+    updateDoc(doc(dbFor("alice"), "users", "alice"), { ville: "" })
+  );
+});
+
+test("une spécialité hors format est refusée", async () => {
+  await assertFails(
+    updateDoc(doc(dbFor("alice"), "users", "alice"), { specialite: 42 })
+  );
+});
+
+
