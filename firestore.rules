@@ -34,8 +34,23 @@ service cloud.firestore {
 
       allow create: if isSelf(uid)
         && request.resource.data.email == request.auth.token.email
-        && request.resource.data.approved == (request.auth.token.email == 'emailnabonswendepourde@gmail.com')
-        && request.resource.data.role == (request.auth.token.email == 'emailnabonswendepourde@gmail.com' ? 'admin' : 'electricien')
+        && (
+          (
+            request.auth.token.email == 'emailnabonswendepourde@gmail.com'
+            && request.resource.data.role == 'admin'
+            && request.resource.data.approved == true
+          )
+          || (
+            request.auth.token.email != 'emailnabonswendepourde@gmail.com'
+            && request.resource.data.role in ['electricien', 'client']
+            && request.resource.data.approved == (request.resource.data.role == 'client')
+          )
+        )
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 80
+        && request.resource.data.ville is string
+        && request.resource.data.ville.size() <= 80
         && request.resource.data.createdAt == request.time;
 
       // Un membre ne peut plus modifier directement ses informations
@@ -47,14 +62,17 @@ service cloud.firestore {
       allow update: if (
         isSelf(uid)
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['pendingProfile', 'fcmTokens', 'online'])
+             .hasOnly([
+               'pendingProfile', 'fcmTokens', 'online', 'lastSeen',
+               'disponible', 'position', 'dimzagreUses', 'dimzagreLastUsed'
+             ])
         && (
           !request.resource.data.diff(resource.data).affectedKeys()
              .hasAny(['pendingProfile'])
           || (
             request.resource.data.pendingProfile is map
             && request.resource.data.pendingProfile.keys()
-                 .hasOnly(['name', 'ville', 'specialite', 'bio', 'requestedAt', 'requestedBy'])
+                 .hasOnly(['name', 'ville', 'specialite', 'phone', 'bio', 'requestedAt', 'requestedBy'])
             && request.resource.data.pendingProfile.name is string
             && request.resource.data.pendingProfile.name.size() > 0
             && request.resource.data.pendingProfile.name.size() <= 80
@@ -62,10 +80,49 @@ service cloud.firestore {
             && request.resource.data.pendingProfile.ville.size() <= 80
             && request.resource.data.pendingProfile.specialite is string
             && request.resource.data.pendingProfile.specialite.size() <= 80
+            && (
+              !request.resource.data.pendingProfile.keys().hasAny(['phone'])
+              || (
+                request.resource.data.pendingProfile.phone is string
+                && request.resource.data.pendingProfile.phone.size() <= 40
+              )
+            )
             && request.resource.data.pendingProfile.bio is string
             && request.resource.data.pendingProfile.bio.size() <= 1000
             && request.resource.data.pendingProfile.requestedAt == request.time
             && request.resource.data.pendingProfile.requestedBy == request.auth.uid
+          )
+        )
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(['position'])
+          || (
+            request.resource.data.position is map
+            && request.resource.data.position.keys().hasOnly(['lat', 'lng'])
+            && request.resource.data.position.lat is number
+            && request.resource.data.position.lat >= -90
+            && request.resource.data.position.lat <= 90
+            && request.resource.data.position.lng is number
+            && request.resource.data.position.lng >= -180
+            && request.resource.data.position.lng <= 180
+          )
+        )
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(['online'])
+          || request.resource.data.online is bool
+        )
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(['disponible'])
+          || request.resource.data.disponible is bool
+        )
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(['dimzagreUses'])
+          || (
+            request.resource.data.dimzagreUses is int
+            && request.resource.data.dimzagreUses >= 0
           )
         )
       ) || (
@@ -210,7 +267,105 @@ service cloud.firestore {
     }
 
     // ---------------------------------------------------------------
-    // Messages privés
+    // Demandes d'intervention (espace client)
+    // Le client crée et suit ses demandes. Les électriciens voient les
+    // demandes ouvertes/acceptées et celles qui leur sont attribuées.
+    // ---------------------------------------------------------------
+    match /demandes/{demandeId} {
+      allow read: if signedIn() && (
+        isAdmin()
+        || resource.data.clientId == request.auth.uid
+        || resource.data.assignedTo == request.auth.uid
+        || (
+          resource.data.statut in ['ouverte', 'acceptee']
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'electricien'
+        )
+      );
+
+      allow create: if signedIn()
+        && request.resource.data.clientId == request.auth.uid
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.approved == true
+        && request.resource.data.clientName is string
+        && request.resource.data.clientName.size() <= 80
+        && request.resource.data.clientPhone is string
+        && request.resource.data.clientPhone.size() <= 40
+        && request.resource.data.type in ['depannage', 'installation']
+        && request.resource.data.description is string
+        && request.resource.data.description.size() > 0
+        && request.resource.data.description.size() <= 2000
+        && request.resource.data.ville is string
+        && request.resource.data.ville.size() > 0
+        && request.resource.data.ville.size() <= 80
+        && request.resource.data.quartier is string
+        && request.resource.data.quartier.size() <= 80
+        && (
+          request.resource.data.position == null
+          || (
+            request.resource.data.position is map
+            && request.resource.data.position.keys().hasOnly(['lat', 'lng'])
+            && request.resource.data.position.lat is number
+            && request.resource.data.position.lat >= -90
+            && request.resource.data.position.lat <= 90
+            && request.resource.data.position.lng is number
+            && request.resource.data.position.lng >= -180
+            && request.resource.data.position.lng <= 180
+          )
+        )
+        && request.resource.data.statut == 'ouverte'
+        && request.resource.data.assignedTo == ''
+        && request.resource.data.assignedToName == ''
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(['clientId', 'createdAt'])
+        || (
+          // Le client annule une demande encore ouverte.
+          isSelf(resource.data.clientId)
+          && resource.data.statut == 'ouverte'
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['statut', 'updatedAt'])
+          && request.resource.data.statut == 'annulee'
+        )
+        || (
+          // Le client confirme que l'intervention est résolue.
+          isSelf(resource.data.clientId)
+          && resource.data.statut == 'acceptee'
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['statut', 'updatedAt'])
+          && request.resource.data.statut == 'terminee'
+        )
+        || (
+          // Un électricien approuvé accepte une demande ouverte.
+          resource.data.statut == 'ouverte'
+          && request.auth.uid != resource.data.clientId
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['statut', 'assignedTo', 'assignedToName', 'updatedAt'])
+          && request.resource.data.statut == 'acceptee'
+          && request.resource.data.assignedTo == request.auth.uid
+          && request.resource.data.assignedToName is string
+          && request.resource.data.assignedToName.size() <= 80
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'electricien'
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.approved == true
+        )
+        || (
+          // L'électricien attribué clôture l'intervention.
+          isSelf(resource.data.assignedTo)
+          && resource.data.statut == 'acceptee'
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['statut', 'updatedAt'])
+          && request.resource.data.statut == 'terminee'
+        );
+
+      allow delete: if isAdmin()
+        || (
+          isSelf(resource.data.clientId)
+          && resource.data.statut == 'ouverte'
+        );
+    }
+
+    // ---------------------------------------------------------------
     // Seuls les deux participants de la conversation peuvent lire/écrire.
     // La clé est `uidA_uidB` (uid triés).
     // ---------------------------------------------------------------

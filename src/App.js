@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { auth, signInWithGoogle, db } from "./firebase";
 import {
   signInWithEmailAndPassword,
@@ -14,11 +14,13 @@ import {
   updateDoc,
   onSnapshot,
   query,
+  where,
   orderBy,
   limit,
   limitToLast,
   arrayUnion,
   arrayRemove,
+  increment,
   serverTimestamp,
   setDoc,
   getDoc,
@@ -63,11 +65,27 @@ import {
   Plus,
   Trash2,
   Bell,
-  Star
+  Star,
+  Map as MapIcon,
+  LayoutDashboard,
+  Phone,
+  Radio
 } from "lucide-react";
 import { initPush, notifyUser, notifyAll } from "./push";
 import { compressImage } from "./images";
 import DimZagre from "./dimzagre/DimZagre";
+import CarteElectriciens from "./client/Carte";
+import {
+  ClientHome,
+  DemandeSheet,
+  DemandesClient,
+  InterventionsElectricien,
+} from "./client/EspaceClient";
+import DashboardPilotage from "./client/Pilotage";
+import {
+  estEnLigne,
+  normaliserVille,
+} from "./client/helpers";
 import {
   checkForUpdate,
   fetchLatestRelease,
@@ -128,7 +146,15 @@ export default function App() {
   const [activeTab, setActiveTab] = useState("feed");
   const [activeTool, setActiveTool] = useState(null);
   const [loginData, setLoginData] = useState({ email: "", password: "" });
-  const [registerData, setRegisterData] = useState({ name: "", ville: "", specialite: "", email: "", password: "" });
+  const [registerData, setRegisterData] = useState({
+    name: "",
+    ville: "",
+    specialite: "",
+    phone: "",
+    role: "electricien",
+    email: "",
+    password: "",
+  });
   const [newPost, setNewPost] = useState("");
   const [postType, setPostType] = useState("post");
   const [postImages, setPostImages] = useState([]);
@@ -154,6 +180,10 @@ export default function App() {
   const [filtreSpecialite, setFiltreSpecialite] = useState("");
   const [notifications, setNotifications] = useState([]);
   const [notifsOpen, setNotifsOpen] = useState(false);
+  const [demandeOpen, setDemandeOpen] = useState(false);
+  const [demandeType, setDemandeType] = useState("depannage");
+  const [demandesActives, setDemandesActives] = useState([]);
+  const [demandesAssignees, setDemandesAssignees] = useState([]);
   const fileRef = useRef();
   const showNotifRef = useRef(null);
   const chatEndRef = useRef(null);
@@ -298,6 +328,62 @@ export default function App() {
     return () => unsub();
   }, [user]);
 
+  // Présence : un signe de vie toutes les deux minutes. Le tableau de bord
+  // admin et la carte considèrent un membre « en ligne » s'il a été vu
+  // récemment (moins de 8 minutes).
+  useEffect(() => {
+    if (!user || !profile?.approved) return;
+    const ref = doc(db, "users", user.uid);
+    const battre = () => {
+      updateDoc(ref, { online: true, lastSeen: serverTimestamp() }).catch(
+        () => {}
+      );
+    };
+    battre();
+    const timer = setInterval(battre, 120000);
+    return () => clearInterval(timer);
+  }, [user, profile?.approved]);
+
+  // Demandes d'intervention : le client voit les siennes, l'électricien les
+  // demandes ouvertes + celles qui lui sont attribuées, l'admin voit tout.
+  useEffect(() => {
+    if (!user || !profile?.approved) {
+      setDemandesActives([]);
+      setDemandesAssignees([]);
+      return;
+    }
+    const base = collection(db, "demandes");
+    const role = profile.role;
+    let requetes;
+    if (role === "admin") {
+      requetes = [query(base, orderBy("createdAt", "desc"), limit(150))];
+    } else if (role === "client") {
+      requetes = [query(base, where("clientId", "==", user.uid))];
+    } else {
+      requetes = [
+        query(base, where("statut", "in", ["ouverte", "acceptee"])),
+        query(base, where("assignedTo", "==", user.uid)),
+      ];
+    }
+    const unsubs = requetes.map((q, index) =>
+      onSnapshot(
+        q,
+        (snap) => {
+          const data = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          if (role === "admin" || role === "client") {
+            setDemandesActives(data);
+          } else if (index === 0) {
+            setDemandesActives(data);
+          } else {
+            setDemandesAssignees(data);
+          }
+        },
+        (e) => console.log("demandes:", e.code)
+      )
+    );
+    return () => unsubs.forEach((u) => u());
+  }, [user, profile?.approved, profile?.role]);
+
   useEffect(() => {
     if (!user) {
       setPosts([]);
@@ -375,10 +461,12 @@ export default function App() {
           avatar: nom.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2),
           ville: "",
           specialite: "",
+          phone: "",
           bio: "",
           approved: u.email === ADMIN_EMAIL,
           role: u.email === ADMIN_EMAIL ? "admin" : "electricien",
           online: true,
+          disponible: true,
           createdAt: serverTimestamp()
         });
       }
@@ -396,25 +484,37 @@ export default function App() {
   };
 
   const handleRegister = async () => {
+    const estClient = registerData.role === "client";
     if (!registerData.name || !registerData.ville || !registerData.email) {
       showNotif("Remplis tous les champs", "error");
       return;
     }
+    if (!estClient && !registerData.specialite.trim()) {
+      showNotif("Indique ta spécialité", "error");
+      return;
+    }
     try {
       const result = await createUserWithEmailAndPassword(auth, registerData.email, registerData.password);
+      const estAdmin = registerData.email === ADMIN_EMAIL;
       await setDoc(doc(db, "users", result.user.uid), {
         name: registerData.name,
         email: registerData.email,
         avatar: registerData.name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2),
         ville: registerData.ville,
-        specialite: registerData.specialite || "Électricité générale",
+        specialite: estClient ? "" : registerData.specialite || "Électricité générale",
+        phone: registerData.phone || "",
         bio: "",
-        approved: registerData.email === ADMIN_EMAIL,
-        role: registerData.email === ADMIN_EMAIL ? "admin" : "electricien",
+        approved: estAdmin || estClient,
+        role: estAdmin ? "admin" : estClient ? "client" : "electricien",
         online: false,
+        disponible: true,
         createdAt: serverTimestamp()
       });
-      showNotif("Inscription envoyée ! En attente de validation.");
+      showNotif(
+        estClient
+          ? "Bienvenue ! Votre espace client est prêt."
+          : "Inscription envoyée ! En attente de validation."
+      );
     } catch (e) {
       showNotif("Erreur : " + e.message, "error");
     }
@@ -442,6 +542,7 @@ export default function App() {
         name: (donnees.name || "").trim(),
         ville: (donnees.ville || "").trim(),
         specialite: (donnees.specialite || "").trim(),
+        phone: (donnees.phone || "").trim(),
         bio: (donnees.bio || "").trim(),
         requestedAt: serverTimestamp(),
         requestedBy: uid,
@@ -456,6 +557,7 @@ export default function App() {
       name: p.name || membre.name || "",
       ville: p.ville ?? membre.ville ?? "",
       specialite: p.specialite ?? membre.specialite ?? "",
+      phone: p.phone ?? membre.phone ?? "",
       bio: p.bio ?? membre.bio ?? "",
       pendingProfile: deleteField(),
       profileApprovedAt: serverTimestamp(),
@@ -558,6 +660,153 @@ export default function App() {
       showNotif("Responsable retiré");
     } catch (e) {
       showNotif("Retrait impossible", "error");
+    }
+  };
+
+  // Création d'une demande de dépannage ou d'installation (espace client).
+  const creerDemande = async (donnees) => {
+    const ref = await addDoc(collection(db, "demandes"), {
+      clientId: user.uid,
+      clientName: profile.name || "Client",
+      clientPhone: donnees.phone || profile.phone || "",
+      type: donnees.type,
+      description: donnees.description,
+      ville: donnees.ville,
+      quartier: donnees.quartier || "",
+      position: donnees.position || null,
+      statut: "ouverte",
+      assignedTo: "",
+      assignedToName: "",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    const label =
+      donnees.type === "depannage" ? "dépannage" : "installation";
+    const cibles = users
+      .filter(
+        (u) =>
+          u.approved &&
+          u.role !== "client" &&
+          u.id !== user.uid &&
+          estEnLigne(u) &&
+          u.disponible !== false &&
+          (!u.ville ||
+            normaliserVille(u.ville) === normaliserVille(donnees.ville))
+      )
+      .slice(0, 6);
+    cibles.forEach((u) => {
+      notifyUser({
+        toUid: u.id,
+        type: "demande",
+        title: "Nouvelle demande près de vous",
+        body: `${profile.name || "Un client"} · ${label} · ${donnees.ville}`,
+        data: { route: "demandes", demandeId: ref.id },
+      });
+    });
+
+    showNotif("Demande envoyée ! Les électriciens disponibles sont prévenus.");
+    return ref;
+  };
+
+  const accepterDemande = async (demande) => {
+    try {
+      await updateDoc(doc(db, "demandes", demande.id), {
+        statut: "acceptee",
+        assignedTo: user.uid,
+        assignedToName: profile.name || "Électricien",
+        updatedAt: serverTimestamp(),
+      });
+      showNotif("Intervention acceptée !");
+      if (demande.clientId) {
+        notifyUser({
+          toUid: demande.clientId,
+          type: "demande",
+          title: "Votre demande est acceptée",
+          body: `${profile.name || "Un électricien"} arrive pour votre ${
+            demande.type === "depannage" ? "dépannage" : "installation"
+          }.`,
+          data: { route: "demandes", demandeId: demande.id },
+        });
+      }
+    } catch (e) {
+      showNotif("Cette demande vient d'être prise par un autre membre", "error");
+      throw e;
+    }
+  };
+
+  const annulerDemande = async (demande) => {
+    try {
+      await updateDoc(doc(db, "demandes", demande.id), {
+        statut: "annulee",
+        updatedAt: serverTimestamp(),
+      });
+      showNotif("Demande annulée");
+      if (demande.assignedTo && demande.assignedTo !== user.uid) {
+        notifyUser({
+          toUid: demande.assignedTo,
+          type: "demande",
+          title: "Demande annulée",
+          body: "Le client a annulé la demande d'intervention.",
+          data: { route: "interventions" },
+        });
+      }
+    } catch (e) {
+      showNotif("Annulation impossible", "error");
+    }
+  };
+
+  const terminerDemande = async (demande) => {
+    try {
+      await updateDoc(doc(db, "demandes", demande.id), {
+        statut: "terminee",
+        updatedAt: serverTimestamp(),
+      });
+      showNotif("Intervention clôturée");
+      const autre =
+        demande.clientId === user.uid ? demande.assignedTo : demande.clientId;
+      if (autre && autre !== user.uid) {
+        notifyUser({
+          toUid: autre,
+          type: "demande",
+          title: demande.clientId === user.uid ? "Intervention clôturée" : "Intervention terminée",
+          body:
+            demande.clientId === user.uid
+              ? "Le client a marqué l'intervention comme résolue."
+              : "L'électricien a terminé l'intervention. Merci de votre confiance !",
+          data: {
+            route: demande.clientId === user.uid ? "interventions" : "demandes",
+            demandeId: demande.id,
+          },
+        });
+      }
+    } catch (e) {
+      showNotif("Clôture impossible", "error");
+    }
+  };
+
+  // Suivi d'usage de DimZagre (visible dans le tableau de bord admin).
+  const enregistrerUsageDimZagre = () => {
+    if (!user) return;
+    updateDoc(doc(db, "users", user.uid), {
+      dimzagreUses: increment(1),
+      dimzagreLastUsed: serverTimestamp(),
+    }).catch((e) => console.log("dimzagre usage:", e.code));
+  };
+
+  // Bascule « disponible pour une intervention » (électriciens).
+  const toggleDisponible = async () => {
+    try {
+      await updateDoc(doc(db, "users", user.uid), {
+        disponible: profile.disponible === false,
+      });
+      showNotif(
+        profile.disponible === false
+          ? "Vous êtes maintenant disponible"
+          : "Vous n'acceptez plus de demandes"
+      );
+    } catch (e) {
+      showNotif("Mise à jour impossible", "error");
     }
   };
 
@@ -772,6 +1021,16 @@ export default function App() {
       setActiveTab("outils");
       return;
     }
+    if (route === "demandes" || n.type === "demande") {
+      setActiveTab(
+        profile.role === "client"
+          ? "demandes"
+          : profile.role === "admin"
+            ? "pilotage"
+            : "interventions"
+      );
+      return;
+    }
     if (route === "profile" || n.type === "approval" || n.type === "review") {
       setViewProfile(profile);
       return;
@@ -920,22 +1179,51 @@ export default function App() {
 
   /* ---------------- données dérivées ---------------- */
 
+  const estClient = profile.role === "client";
+  const estAdmin = profile.role === "admin";
+  const estElectricien = !estClient && !estAdmin;
+
+  const electriciens = users.filter(
+    (u) => u.approved && u.role !== "client"
+  );
+  const clients = users.filter((u) => u.approved && u.role === "client");
+
+  // Demandes visibles selon le rôle. L'électricien réunit les demandes
+  // ouvertes et celles qui lui sont attribuées.
+  const demandes = estElectricien
+    ? (() => {
+        const parId = new Map();
+        demandesAssignees.forEach((d) => parId.set(d.id, d));
+        demandesActives.forEach((d) => parId.set(d.id, d));
+        return Array.from(parId.values()).sort((a, b) => {
+          const ta = a.createdAt?.seconds || 0;
+          const tb = b.createdAt?.seconds || 0;
+          return tb - ta;
+        });
+      })()
+    : demandesActives;
+
   const pendingUsers = users.filter(u => !u.approved && u.role !== "admin");
   const pendingProfiles = users.filter(u => u.pendingProfile);
   const responsables = users.filter(u => u.responsable);
-  const approvedUsers = users.filter(u => u.approved && u.id !== user.uid);
+  const approvedUsers = users.filter(
+    (u) =>
+      u.approved &&
+      u.id !== user.uid &&
+      (estAdmin || u.role !== "client")
+  );
   const villes = Array.from(
     new Set(
-      users
-        .filter(u => u.approved && u.ville)
+      electriciens
+        .filter(u => u.ville)
         .map(u => u.ville.trim())
         .filter(Boolean)
     )
   ).sort((a, b) => a.localeCompare(b, "fr"));
   const specialites = Array.from(
     new Set(
-      users
-        .filter(u => u.approved && u.specialite)
+      electriciens
+        .filter(u => u.specialite)
         .map(u => u.specialite.trim())
         .filter(Boolean)
     )
@@ -944,6 +1232,7 @@ export default function App() {
   const members = users.filter(
     (u) =>
       u.approved &&
+      u.role !== "client" &&
       (!filtreVille || (u.ville || "").trim() === filtreVille) &&
       (!filtreSpecialite || (u.specialite || "").trim() === filtreSpecialite) &&
       (!search.trim() ||
@@ -954,15 +1243,29 @@ export default function App() {
           .includes(search.trim().toLowerCase()))
   );
 
-  const tabs = [
-    { id: "feed", icon: Home, label: "Accueil" },
-    { id: "membres", icon: Users, label: "Membres" },
-    { id: "messages", icon: MessageCircle, label: "Messages" },
-    { id: "outils", icon: Wrench, label: "Outils" },
-    ...(profile.role === "admin"
-      ? [{ id: "admin", icon: ShieldCheck, label: "Admin" }]
-      : []),
-  ];
+  const tabs = estClient
+    ? [
+        { id: "feed", icon: Home, label: "Accueil" },
+        { id: "carte", icon: MapIcon, label: "Carte" },
+        { id: "membres", icon: Users, label: "Électriciens" },
+        { id: "demandes", icon: ClipboardList, label: "Demandes" },
+        { id: "messages", icon: MessageCircle, label: "Messages" },
+      ]
+    : [
+        { id: "feed", icon: Home, label: "Accueil" },
+        { id: "membres", icon: Users, label: "Membres" },
+        ...(estElectricien
+          ? [{ id: "interventions", icon: Wrench, label: "Interventions" }]
+          : []),
+        { id: "messages", icon: MessageCircle, label: "Messages" },
+        { id: "outils", icon: Wrench, label: "Outils" },
+        ...(estAdmin
+          ? [
+              { id: "pilotage", icon: LayoutDashboard, label: "Pilotage" },
+              { id: "admin", icon: ShieldCheck, label: "Admin" },
+            ]
+          : []),
+      ];
 
   return (
     <div style={{ ...LAYOUT.app, display: "flex", justifyContent: "center" }}>
@@ -1091,7 +1394,23 @@ export default function App() {
           }}
         >
           {/* ---------------- Fil ---------------- */}
-          {activeTab === "feed" && (
+          {activeTab === "feed" && estClient && (
+            <ClientHome
+              profil={profile}
+              electriciens={electriciens}
+              demandes={demandes}
+              onDemander={(type) => {
+                setDemandeType(type);
+                setDemandeOpen(true);
+              }}
+              onOpenProfile={setViewProfile}
+              onMessage={openChat}
+              onOpenMap={() => setActiveTab("carte")}
+              onOpenDemandes={() => setActiveTab("demandes")}
+            />
+          )}
+
+          {activeTab === "feed" && !estClient && (
             <div className="eb-fade" style={{ padding: "14px 14px 0" }}>
               {/* Bandeau d'accueil */}
               <Card
@@ -1130,7 +1449,7 @@ export default function App() {
                   </p>
                   <div style={{ display: "flex", gap: 22, marginTop: 14 }}>
                     {[
-                      { value: users.filter(u => u.approved).length, label: "Membres" },
+                      { value: electriciens.length, label: "Électriciens" },
                       { value: posts.length, label: "Publications" },
                       {
                         value: posts.filter(p => p.type === "mission").length,
@@ -1358,12 +1677,12 @@ export default function App() {
               <SectionTitle
                 action={
                   <Badge tone="neutral">
-                    {members.length} membre
+                    {members.length} {estClient ? "électricien" : "membre"}
                     {members.length > 1 ? "s" : ""}
                   </Badge>
                 }
               >
-                Membres
+                {estClient ? "Électriciens" : "Membres"}
               </SectionTitle>
 
               <Field
@@ -1531,11 +1850,119 @@ export default function App() {
                           </div>
                         )}
                       </div>
-                      <ChevronRight size={17} style={{ color: C.faint }} />
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        {estEnLigne(u) && <Badge tone="success">En ligne</Badge>}
+                        <ChevronRight size={17} style={{ color: C.faint }} />
+                      </div>
                     </Card>
                   ))
               )}
             </div>
+          )}
+
+          {/* ---------------- Carte des électriciens ---------------- */}
+          {activeTab === "carte" && estClient && (
+            <div className="eb-fade" style={{ padding: "16px 14px 0" }}>
+              <SectionTitle
+                action={
+                  <Badge tone="success">
+                    {electriciens.filter((u) => estEnLigne(u)).length} en ligne
+                  </Badge>
+                }
+              >
+                Autour de vous
+              </SectionTitle>
+              <p style={{ ...T.small, color: C.muted, margin: "0 0 12px" }}>
+                Les points verts sont disponibles et en ligne. Appuyez sur un
+                point pour voir le profil ou envoyer un message.
+              </p>
+              <CarteElectriciens
+                profil={profile}
+                electriciens={electriciens}
+                onOpenProfile={setViewProfile}
+                onMessage={openChat}
+                hauteur={370}
+                afficherListe
+              />
+              <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
+                <Button
+                  full
+                  icon={<Zap size={16} />}
+                  onClick={() => {
+                    setDemandeType("depannage");
+                    setDemandeOpen(true);
+                  }}
+                >
+                  Dépannage
+                </Button>
+                <Button
+                  variant="secondary"
+                  full
+                  icon={<Wrench size={16} />}
+                  onClick={() => {
+                    setDemandeType("installation");
+                    setDemandeOpen(true);
+                  }}
+                >
+                  Installation
+                </Button>
+              </div>
+              {electriciens.filter((u) => estEnLigne(u)).length === 0 && (
+                <div
+                  style={{
+                    marginTop: 12,
+                    padding: "10px 12px",
+                    borderRadius: R.md,
+                    background: C.accentSoft,
+                    border: `1px solid ${C.accentBorder}`,
+                    ...T.caption,
+                    color: C.accent,
+                  }}
+                >
+                  Personne n'est en ligne pour le moment. Créez quand même votre
+                  demande : les électriciens la verront à leur connexion.
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ---------------- Demandes du client ---------------- */}
+          {activeTab === "demandes" && estClient && (
+            <DemandesClient
+              demandes={demandes}
+              profil={profile}
+              onCancel={annulerDemande}
+              onTerminer={terminerDemande}
+              onMessage={openChat}
+              onOpenProfile={setViewProfile}
+              onNew={() => {
+                setDemandeType("depannage");
+                setDemandeOpen(true);
+              }}
+            />
+          )}
+
+          {/* ---------------- Interventions de l'électricien ---------------- */}
+          {activeTab === "interventions" && estElectricien && (
+            <InterventionsElectricien
+              demandes={demandes}
+              profil={profile}
+              onAccepter={accepterDemande}
+              onTerminer={terminerDemande}
+              onMessage={openChat}
+            />
+          )}
+
+          {/* ---------------- Tableau de bord administrateur ---------------- */}
+          {activeTab === "pilotage" && estAdmin && (
+            <DashboardPilotage
+              users={users}
+              demandes={demandes}
+              posts={posts}
+              onOpenProfile={setViewProfile}
+              onAnnulerDemande={annulerDemande}
+              onTerminerDemande={terminerDemande}
+            />
           )}
 
           {/* ---------------- Messages ---------------- */}
@@ -1737,7 +2164,12 @@ export default function App() {
 
           {/* ---------------- Outils ---------------- */}
           {activeTab === "outils" && !activeTool && (
-            <OutilsScreen onOpenTool={setActiveTool} />
+            <OutilsScreen
+              onOpenTool={(id) => {
+                setActiveTool(id);
+                if (id === "dimzagre") enregistrerUsageDimZagre();
+              }}
+            />
           )}
 
           {activeTab === "outils" && activeTool === "dimzagre" && (
@@ -1759,8 +2191,8 @@ export default function App() {
               >
                 {[
                   {
-                    value: users.filter(u => u.approved).length,
-                    label: "Membres actifs",
+                    value: electriciens.length,
+                    label: "Électriciens actifs",
                     color: C.success,
                     icon: Users,
                   },
@@ -1931,6 +2363,7 @@ export default function App() {
                     {[
                       ["Ville", u.pendingProfile.ville],
                       ["Spécialité", u.pendingProfile.specialite],
+                      ["Téléphone", u.pendingProfile.phone],
                       ["Présentation", u.pendingProfile.bio],
                     ].map(([label, valeur]) => (
                       <div
@@ -2203,6 +2636,14 @@ export default function App() {
         )}
       </div>
 
+      <DemandeSheet
+        open={demandeOpen}
+        onClose={() => setDemandeOpen(false)}
+        profil={profile}
+        initialType={demandeType}
+        onSubmit={creerDemande}
+      />
+
       <ProfileSheet
         person={viewProfile}
         currentUser={profile}
@@ -2214,6 +2655,7 @@ export default function App() {
         onApproveProfile={approveProfileChange}
         onRejectProfile={rejectProfileChange}
         onToggleVerified={toggleVerified}
+        onToggleDisponible={toggleDisponible}
         onNominateResponsable={(membre) => {
           setResponsableEdit(membre);
           setResponsableOpen(true);
@@ -2710,6 +3152,7 @@ function ProfileSheet({
   onApproveProfile,
   onRejectProfile,
   onToggleVerified,
+  onToggleDisponible,
   onNominateResponsable,
 }) {
   const [editing, setEditing] = useState(false);
@@ -2717,6 +3160,7 @@ function ProfileSheet({
     name: "",
     ville: "",
     specialite: "",
+    phone: "",
     bio: "",
   });
   const [saving, setSaving] = useState(false);
@@ -2739,6 +3183,7 @@ function ProfileSheet({
       name: person.name || "",
       ville: person.ville || "",
       specialite: person.specialite || "",
+      phone: person.phone || "",
       bio: person.bio || "",
     });
   }, [person]);
@@ -2750,7 +3195,12 @@ function ProfileSheet({
   if (isSelf && currentUser) {
     person = { ...person, ...currentUser, id: currentUid };
   }
-  const role = person.role === "admin" ? "Administrateur" : "Électricien";
+  const role =
+    person.role === "admin"
+      ? "Administrateur"
+      : person.role === "client"
+        ? "Client"
+        : "Électricien";
 
   const enregistrer = async () => {
     if (!isSelf) {
@@ -2768,6 +3218,7 @@ function ProfileSheet({
         name: form.name.trim(),
         ville: form.ville.trim(),
         specialite: form.specialite.trim(),
+        phone: form.phone.trim(),
         bio: form.bio.trim(),
       });
       setEditing(false);
@@ -2820,7 +3271,11 @@ function ProfileSheet({
               position: "relative",
             }}
           >
-            {isSelf ? "Mon espace électricien" : "Profil du réseau"}
+            {isSelf
+              ? person.role === "client"
+                ? "Mon espace client"
+                : "Mon espace électricien"
+              : "Profil du réseau"}
           </div>
           <div style={{ display: "inline-block", position: "relative" }}>
             <Avatar name={person.name} size={82} ring />
@@ -2945,12 +3400,24 @@ function ProfileSheet({
               style={{ marginBottom: 12 }}
               inputStyle={{ height: 44 }}
             />
+            {person.role !== "client" && (
+              <Field
+                label="Spécialité"
+                icon={<Briefcase size={16} />}
+                placeholder="Installation, dépannage…"
+                value={form.specialite}
+                onChange={(e) => setForm({ ...form, specialite: e.target.value })}
+                style={{ marginBottom: 12 }}
+                inputStyle={{ height: 44 }}
+              />
+            )}
             <Field
-              label="Spécialité"
-              icon={<Briefcase size={16} />}
-              placeholder="Installation, dépannage…"
-              value={form.specialite}
-              onChange={(e) => setForm({ ...form, specialite: e.target.value })}
+              label="Téléphone"
+              icon={<Phone size={16} />}
+              type="tel"
+              placeholder="+226 70 00 00 00"
+              value={form.phone}
+              onChange={(e) => setForm({ ...form, phone: e.target.value })}
               style={{ marginBottom: 12 }}
               inputStyle={{ height: 44 }}
             />
@@ -3035,13 +3502,48 @@ function ProfileSheet({
                     marginBottom: 3,
                   }}
                 >
-                  <Briefcase size={11} /> Spécialité
+                  {person.role === "client" ? (
+                    <>
+                      <Phone size={11} /> Téléphone
+                    </>
+                  ) : (
+                    <>
+                      <Briefcase size={11} /> Spécialité
+                    </>
+                  )}
                 </div>
                 <div style={{ ...T.smallStrong, color: C.text }}>
-                  {person.specialite || "Électricité générale"}
+                  {person.role === "client"
+                    ? person.phone || "Non renseigné"
+                    : person.specialite || "Électricité générale"}
                 </div>
               </div>
             </div>
+
+            {person.role !== "client" && person.phone && (
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  marginTop: 10,
+                  padding: "10px 12px",
+                  background: C.bg,
+                  border: `1px solid ${C.border}`,
+                  borderRadius: R.md,
+                  ...T.small,
+                  color: C.muted,
+                }}
+              >
+                <Phone size={14} style={{ flexShrink: 0 }} />
+                <a
+                  href={`tel:${person.phone}`}
+                  style={{ color: C.textSoft, textDecoration: "none" }}
+                >
+                  {person.phone}
+                </a>
+              </div>
+            )}
 
             {person.bio ? (
               <p style={{ ...T.small, color: C.muted, margin: "14px 0 0" }}>
@@ -3099,6 +3601,20 @@ function ProfileSheet({
                   marginTop: 20,
                 }}
               >
+                {person.role !== "client" &&
+                  person.role !== "admin" &&
+                  onToggleDisponible && (
+                    <Button
+                      variant="secondary"
+                      full
+                      icon={<Radio size={16} />}
+                      onClick={onToggleDisponible}
+                    >
+                      {person.disponible === false
+                        ? "Je suis disponible pour des interventions"
+                        : "Je ne suis plus disponible"}
+                    </Button>
+                  )}
                 <Button
                   full
                   icon={<Pencil size={16} />}
@@ -3112,7 +3628,7 @@ function ProfileSheet({
               </div>
             ) : (
               <>
-                {isAdmin && (
+                {isAdmin && person.role !== "client" && (
                   <div
                     style={{
                       display: "flex",
@@ -3143,6 +3659,7 @@ function ProfileSheet({
                           ["Nom", person.pendingProfile.name],
                           ["Ville", person.pendingProfile.ville],
                           ["Spécialité", person.pendingProfile.specialite],
+                          ["Téléphone", person.pendingProfile.phone],
                           ["Présentation", person.pendingProfile.bio],
                         ].map(([label, valeur]) => (
                           <div
@@ -3697,6 +4214,7 @@ const ICONES_NOTIF = {
   review: Star,
   post: Megaphone,
   mission: Megaphone,
+  demande: Wrench,
   update: Download,
 };
 
@@ -3903,10 +4421,14 @@ function AuthScreen({
     }
   };
 
+  const estClient = registerData.role === "client";
   const fields = [
-    { key: "name", label: "Nom complet", type: "text", icon: <User size={16} />, placeholder: "Ex. Ouédraogo Issa" },
+    { key: "name", label: "Nom complet", type: "text", icon: <User size={16} />, placeholder: estClient ? "Ex. Ouédraogo Awa" : "Ex. Ouédraogo Issa" },
     { key: "ville", label: "Ville", type: "text", icon: <MapPin size={16} />, placeholder: "Ouagadougou" },
-    { key: "specialite", label: "Spécialité", type: "text", icon: <Briefcase size={16} />, placeholder: "Installation, dépannage…" },
+    ...(estClient
+      ? []
+      : [{ key: "specialite", label: "Spécialité", type: "text", icon: <Briefcase size={16} />, placeholder: "Installation, dépannage…" }]),
+    { key: "phone", label: "Téléphone", type: "tel", icon: <Phone size={16} />, placeholder: "+226 70 00 00 00" },
     { key: "email", label: "Email", type: "email", icon: <Mail size={16} />, placeholder: "ton@email.com" },
     { key: "password", label: "Mot de passe", type: "password", icon: <Lock size={16} />, placeholder: "••••••••" }
   ];
@@ -4085,6 +4607,58 @@ function AuthScreen({
             </>
           ) : (
             <>
+              <div style={{ ...T.caption, color: C.muted, marginBottom: 7 }}>
+                Je crée un compte…
+              </div>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr",
+                  gap: 8,
+                  marginBottom: 14,
+                }}
+              >
+                {[
+                  {
+                    id: "client",
+                    icon: Home,
+                    titre: "Client",
+                    texte: "Dépannage, installation",
+                  },
+                  {
+                    id: "electricien",
+                    icon: Zap,
+                    titre: "Électricien",
+                    texte: "Proposer mes services",
+                  },
+                ].map(({ id, icon: Icon, titre, texte }) => {
+                  const actif = registerData.role === id;
+                  return (
+                    <button
+                      key={id}
+                      onClick={() =>
+                        setRegisterData({ ...registerData, role: id })
+                      }
+                      className="eb-btn"
+                      style={{
+                        padding: "10px 11px",
+                        borderRadius: R.md,
+                        textAlign: "left",
+                        background: actif ? C.accentSoft : C.bg,
+                        border: `1px solid ${actif ? C.accentBorder : C.border}`,
+                        color: actif ? C.accent : C.muted,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <Icon size={16} />
+                      <div style={{ ...T.smallStrong, marginTop: 5 }}>{titre}</div>
+                      <div style={{ ...T.caption, color: actif ? C.accent : C.faint }}>
+                        {texte}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
               {fields.map(({ key, label, type, icon, placeholder }) => (
                 <Field
                   key={key}
@@ -4115,7 +4689,9 @@ function AuthScreen({
                   margin: "14px 0 0",
                 }}
               >
-                Ton compte sera visible après validation par un administrateur.
+                {estClient
+                  ? "Ton espace client est actif immédiatement : tu peux demander un dépannage ou une installation."
+                  : "Ton compte électricien sera visible après validation par un administrateur."}
               </p>
             </>
           )}
@@ -4131,6 +4707,26 @@ function AuthScreen({
         >
           En continuant, tu rejoins la communauté des électriciens du Burkina Faso.
         </p>
+
+        {process.env.NODE_ENV === "development" && (
+          <button
+            onClick={() => {
+              window.location.href = "/?demo=1";
+            }}
+            className="eb-btn"
+            style={{
+              marginTop: 10,
+              background: "transparent",
+              border: "none",
+              color: C.muted,
+              ...T.caption,
+              textDecoration: "underline",
+              cursor: "pointer",
+            }}
+          >
+            Tester la démo locale (sans compte)
+          </button>
+        )}
       </div>
     </div>
   );

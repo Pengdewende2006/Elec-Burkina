@@ -1,0 +1,1051 @@
+import { useEffect, useState } from "react";
+import {
+  Zap,
+  Wrench,
+  MapPin,
+  Clock,
+  MessageCircle,
+  CheckCircle2,
+  XCircle,
+  Phone,
+  Navigation,
+  ArrowRight,
+  Users,
+  BadgeCheck,
+  ChevronRight,
+  CircleAlert,
+} from "lucide-react";
+import { C, T, R, timeAgo } from "../theme";
+import {
+  Avatar,
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Field,
+  SectionTitle,
+  Sheet,
+  TextArea,
+} from "../ui";
+import {
+  STATUTS_DEMANDE,
+  TYPES_DEMANDE,
+  formatDistance,
+  estEnLigne,
+  disponiblePourIntervention,
+  positionDe,
+  distanceKm,
+  trierProches,
+} from "./helpers";
+
+function BadgeStatut({ statut }) {
+  const s = STATUTS_DEMANDE[statut] || STATUTS_DEMANDE.ouverte;
+  return <Badge tone={s.tone}>{s.label}</Badge>;
+}
+
+function IconeType({ type, size = 18 }) {
+  return type === "depannage" ? <Zap size={size} /> : <Wrench size={size} />;
+}
+
+export function ElectricienCard({ electricien, profil, onOpenProfile, onMessage }) {
+  const distance = distanceKm(positionDe(profil), positionDe(electricien));
+  const enLigne = estEnLigne(electricien);
+  const dispo = disponiblePourIntervention(electricien);
+  return (
+    <Card style={{ padding: 12, marginBottom: 8 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 11 }}>
+        <div style={{ position: "relative", flexShrink: 0 }}>
+          <Avatar name={electricien.name} size={44} />
+          <span
+            style={{
+              position: "absolute",
+              right: -1,
+              bottom: -1,
+              width: 12,
+              height: 12,
+              borderRadius: "50%",
+              background: enLigne ? C.success : C.faint,
+              border: `2px solid ${C.surface}`,
+            }}
+          />
+        </div>
+        <button
+          onClick={() => onOpenProfile?.(electricien)}
+          className="eb-btn"
+          style={{
+            flex: 1,
+            minWidth: 0,
+            background: "transparent",
+            border: "none",
+            padding: 0,
+            textAlign: "left",
+            cursor: "pointer",
+          }}
+        >
+          <span
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 5,
+              ...T.bodyStrong,
+              color: C.text,
+            }}
+          >
+            <span
+              style={{
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {electricien.name}
+            </span>
+            {electricien.verified && (
+              <BadgeCheck size={14} style={{ color: C.success, flexShrink: 0 }} />
+            )}
+          </span>
+          <span
+            style={{
+              display: "block",
+              ...T.caption,
+              color: C.muted,
+              marginTop: 1,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {[electricien.specialite || "Électricité générale", electricien.ville]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+          <span style={{ display: "flex", gap: 5, marginTop: 5, flexWrap: "wrap" }}>
+            <Badge tone={enLigne ? "success" : "neutral"}>
+              {enLigne ? "En ligne" : "Hors ligne"}
+            </Badge>
+            {dispo && <Badge tone="accent">Disponible</Badge>}
+            {distance != null && (
+              <Badge tone="info">{formatDistance(distance)}</Badge>
+            )}
+          </span>
+        </button>
+        {onMessage && (
+          <button
+            onClick={() => onMessage(electricien)}
+            className="eb-btn"
+            aria-label={`Écrire à ${electricien.name}`}
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: "50%",
+              background: C.accentSoft,
+              border: `1px solid ${C.accentBorder}`,
+              color: C.accent,
+              display: "grid",
+              placeItems: "center",
+              cursor: "pointer",
+              flexShrink: 0,
+            }}
+          >
+            <MessageCircle size={16} />
+          </button>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+/* ================================================================== */
+/* Accueil client                                                      */
+/* ================================================================== */
+
+export function ClientHome({
+  profil,
+  electriciens,
+  demandes,
+  onDemander,
+  onOpenProfile,
+  onMessage,
+  onOpenMap,
+  onOpenDemandes,
+}) {
+  const proches = trierProches(electriciens, profil);
+  const disponibles = proches.filter((e) => e._disponible);
+  const actives = demandes.filter(
+    (d) => d.statut === "ouverte" || d.statut === "acceptee"
+  );
+
+  return (
+    <div className="eb-fade" style={{ padding: "14px 14px 0" }}>
+      <Card
+        style={{
+          position: "relative",
+          overflow: "hidden",
+          padding: 18,
+          marginBottom: 14,
+          background:
+            "radial-gradient(130% 150% at 100% 0%, rgba(245,158,11,0.22), transparent 55%), linear-gradient(160deg, #12203a 0%, #0e1728 100%)",
+          border: `1px solid ${C.borderStrong}`,
+        }}
+      >
+        <div style={{ ...T.overline, color: C.accent }}>Espace client</div>
+        <h1 style={{ ...T.h1, margin: "6px 0 5px" }}>
+          Bonjour {(profil.name || "").split(" ")[0] || "à vous"}
+        </h1>
+        <p style={{ ...T.small, color: C.muted, margin: 0, maxWidth: 340 }}>
+          Un dépannage ou une installation ? Décrivez votre besoin, l'app vous
+          propose des électriciens compétents et disponibles près de vous.
+        </p>
+        <div style={{ display: "flex", gap: 20, marginTop: 14 }}>
+          <div>
+            <div style={{ ...T.h2, color: C.success, lineHeight: 1.1 }}>
+              {disponibles.length}
+            </div>
+            <div style={{ ...T.caption, color: C.faint }}>Disponibles</div>
+          </div>
+          <div>
+            <div style={{ ...T.h2, color: C.accent, lineHeight: 1.1 }}>
+              {proches.length}
+            </div>
+            <div style={{ ...T.caption, color: C.faint }}>Électriciens</div>
+          </div>
+          <div>
+            <div style={{ ...T.h2, color: C.info, lineHeight: 1.1 }}>
+              {actives.length}
+            </div>
+            <div style={{ ...T.caption, color: C.faint }}>En cours</div>
+          </div>
+        </div>
+      </Card>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+        {[
+          {
+            type: "depannage",
+            icon: Zap,
+            couleur: C.danger,
+            titre: "Dépannage",
+            texte: "Panne, court-circuit",
+          },
+          {
+            type: "installation",
+            icon: Wrench,
+            couleur: C.info,
+            titre: "Installation",
+            texte: "Tableau, solaire, prises",
+          },
+        ].map(({ type, icon: Icon, couleur, titre, texte }) => (
+          <button
+            key={type}
+            onClick={() => onDemander(type)}
+            className="eb-btn"
+            style={{
+              textAlign: "left",
+              padding: 15,
+              borderRadius: R.lg,
+              background: C.surface,
+              border: `1px solid ${C.border}`,
+              cursor: "pointer",
+            }}
+          >
+            <span
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: 12,
+                display: "grid",
+                placeItems: "center",
+                background: `${couleur}18`,
+                border: `1px solid ${couleur}44`,
+                color: couleur,
+                marginBottom: 10,
+              }}
+            >
+              <Icon size={20} />
+            </span>
+            <span style={{ display: "block", ...T.bodyStrong, color: C.text }}>
+              {titre}
+            </span>
+            <span style={{ display: "block", ...T.caption, color: C.muted, marginTop: 2 }}>
+              {texte}
+            </span>
+          </button>
+        ))}
+      </div>
+
+      {actives.length > 0 && (
+        <Card
+          hover
+          onClick={onOpenDemandes}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 11,
+            padding: 13,
+            marginTop: 12,
+            cursor: "pointer",
+            background: C.accentSoft,
+            border: `1px solid ${C.accentBorder}`,
+          }}
+        >
+          <span style={{ color: C.accent, display: "grid", placeItems: "center" }}>
+            <Clock size={19} />
+          </span>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ ...T.smallStrong, color: C.text }}>
+              {actives.length} demande{actives.length > 1 ? "s" : ""} en cours
+            </div>
+            <div style={{ ...T.caption, color: C.muted }}>
+              {actives[0].statut === "acceptee"
+                ? `${actives[0].assignedToName || "Un électricien"} a accepté votre demande.`
+                : "En attente d'un électricien disponible."}
+            </div>
+          </div>
+          <ChevronRight size={17} style={{ color: C.faint }} />
+        </Card>
+      )}
+
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          margin: "20px 0 10px",
+        }}
+      >
+        <span style={{ ...T.overline, color: C.muted }}>
+          Près de chez vous
+        </span>
+        <button
+          onClick={onOpenMap}
+          className="eb-btn"
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 4,
+            background: "transparent",
+            border: "none",
+            color: C.accent,
+            ...T.caption,
+            fontWeight: 700,
+            cursor: "pointer",
+            padding: 0,
+          }}
+        >
+          Voir la carte <ArrowRight size={13} />
+        </button>
+      </div>
+
+      {proches.length === 0 ? (
+        <EmptyState
+          icon={<Users size={22} />}
+          title="Aucun électricien inscrit"
+          text="Les membres validés apparaîtront ici dès leur inscription."
+        />
+      ) : (
+        <>
+          {proches.slice(0, 4).map((e) => (
+            <ElectricienCard
+              key={e.id || e.uid}
+              electricien={e}
+              profil={profil}
+              onOpenProfile={onOpenProfile}
+              onMessage={onMessage}
+            />
+          ))}
+          {proches.length > 4 && (
+            <Button
+              variant="outline"
+              full
+              icon={<Users size={15} />}
+              onClick={onOpenMap}
+              style={{ marginTop: 4 }}
+            >
+              Voir les {proches.length} électriciens
+            </Button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ================================================================== */
+/* Formulaire de demande                                               */
+/* ================================================================== */
+
+const FORM_VIDE = {
+  description: "",
+  ville: "",
+  quartier: "",
+  phone: "",
+  position: null,
+};
+
+export function DemandeSheet({ open, onClose, profil, initialType = "depannage", onSubmit }) {
+  const [type, setType] = useState(initialType);
+  const [form, setForm] = useState(FORM_VIDE);
+  const [envoi, setEnvoi] = useState(false);
+  const [erreur, setErreur] = useState("");
+  const [geo, setGeo] = useState("");
+  const [rechercheGeo, setRechercheGeo] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setType(initialType);
+    setForm({
+      ...FORM_VIDE,
+      ville: profil?.ville || "",
+      phone: profil?.phone || "",
+    });
+    setErreur("");
+    setGeo("");
+    setEnvoi(false);
+  }, [open, initialType, profil?.ville, profil?.phone]);
+
+  const localiser = () => {
+    if (!navigator.geolocation) {
+      setGeo("La géolocalisation n'est pas disponible sur cet appareil.");
+      return;
+    }
+    setRechercheGeo(true);
+    setGeo("Recherche de votre position…");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setForm((f) => ({
+          ...f,
+          position: {
+            lat: Number(pos.coords.latitude.toFixed(6)),
+            lng: Number(pos.coords.longitude.toFixed(6)),
+          },
+        }));
+        setGeo("Position ajoutée : les électriciens les plus proches seront proposés.");
+        setRechercheGeo(false);
+      },
+      () => {
+        setGeo("Position indisponible. La ville suffit pour être mis en relation.");
+        setRechercheGeo(false);
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+    );
+  };
+
+  const envoyer = async () => {
+    if (!form.description.trim()) {
+      setErreur("Décrivez brièvement le problème ou le projet.");
+      return;
+    }
+    if (!form.ville.trim()) {
+      setErreur("Indiquez votre ville.");
+      return;
+    }
+    setEnvoi(true);
+    setErreur("");
+    try {
+      await onSubmit({
+        type,
+        description: form.description.trim(),
+        ville: form.ville.trim(),
+        quartier: form.quartier.trim(),
+        phone: form.phone.trim(),
+        position: form.position,
+      });
+      onClose();
+    } catch (e) {
+      setErreur("Envoi impossible. Vérifiez la connexion et réessayez.");
+    } finally {
+      setEnvoi(false);
+    }
+  };
+
+  return (
+    <Sheet open={open} onClose={onClose}>
+      <div style={{ padding: "6px 20px 20px" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 10,
+            marginBottom: 14,
+          }}
+        >
+          <div>
+            <div style={{ ...T.overline, color: C.accent, marginBottom: 2 }}>
+              Nouvelle demande
+            </div>
+            <h2 style={{ ...T.h1, margin: 0, fontSize: 21 }}>
+              Comment pouvons-nous aider ?
+            </h2>
+          </div>
+          <button
+            onClick={onClose}
+            className="eb-btn"
+            aria-label="Fermer"
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: "50%",
+              background: C.surfaceAlt,
+              border: `1px solid ${C.border}`,
+              color: C.textSoft,
+              display: "grid",
+              placeItems: "center",
+              cursor: "pointer",
+            }}
+          >
+            <XCircle size={17} />
+          </button>
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 14 }}>
+          {Object.entries(TYPES_DEMANDE).map(([id, t]) => {
+            const actif = type === id;
+            const couleur = id === "depannage" ? C.danger : C.info;
+            return (
+              <button
+                key={id}
+                onClick={() => setType(id)}
+                className="eb-btn"
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "11px 12px",
+                  borderRadius: R.md,
+                  background: actif ? `${couleur}18` : C.bg,
+                  border: `1px solid ${actif ? `${couleur}88` : C.border}`,
+                  color: actif ? couleur : C.muted,
+                  font: "700 12.5px 'Inter',sans-serif",
+                  cursor: "pointer",
+                }}
+              >
+                <IconeType type={id} size={17} />
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div style={{ ...T.caption, color: C.muted, marginBottom: 10 }}>
+          {TYPES_DEMANDE[type].description}
+        </div>
+
+        <TextArea
+          label="Décrivez le besoin"
+          placeholder={
+            type === "depannage"
+              ? "Ex. Plus de courant dans le salon depuis ce matin…"
+              : "Ex. Installer un tableau et 8 prises dans une maison neuve…"
+          }
+          value={form.description}
+          onChange={(e) => setForm({ ...form, description: e.target.value })}
+          inputStyle={{ minHeight: 92 }}
+        />
+
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 12 }}>
+          <Field
+            label="Ville"
+            icon={<MapPin size={15} />}
+            placeholder="Ouagadougou"
+            value={form.ville}
+            onChange={(e) => setForm({ ...form, ville: e.target.value })}
+            inputStyle={{ height: 44 }}
+          />
+          <Field
+            label="Quartier"
+            placeholder="Ex. Tanghin"
+            value={form.quartier}
+            onChange={(e) => setForm({ ...form, quartier: e.target.value })}
+            inputStyle={{ height: 44 }}
+          />
+        </div>
+
+        <Field
+          label="Téléphone (pour être rappelé)"
+          icon={<Phone size={15} />}
+          type="tel"
+          placeholder="+226 70 00 00 00"
+          value={form.phone}
+          onChange={(e) => setForm({ ...form, phone: e.target.value })}
+          style={{ marginTop: 12 }}
+          inputStyle={{ height: 44 }}
+        />
+
+        <button
+          onClick={localiser}
+          disabled={rechercheGeo}
+          className="eb-btn"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 7,
+            width: "100%",
+            marginTop: 12,
+            padding: "10px 12px",
+            borderRadius: R.md,
+            background: form.position ? C.successSoft : C.bg,
+            border: `1px solid ${form.position ? "rgba(34,197,94,0.4)" : C.border}`,
+            color: form.position ? C.success : C.muted,
+            ...T.caption,
+            fontWeight: 700,
+            cursor: rechercheGeo ? "wait" : "pointer",
+          }}
+        >
+          <Navigation size={15} />
+          {form.position ? "Position enregistrée" : "Utiliser ma position actuelle"}
+        </button>
+        {geo && (
+          <div style={{ ...T.caption, color: C.faint, marginTop: 6 }}>{geo}</div>
+        )}
+
+        {erreur && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              ...T.caption,
+              color: C.danger,
+              marginTop: 10,
+            }}
+          >
+            <CircleAlert size={14} /> {erreur}
+          </div>
+        )}
+
+        <Button
+          full
+          size="lg"
+          loading={envoi}
+          icon={<Zap size={16} />}
+          onClick={envoyer}
+          style={{ marginTop: 16 }}
+        >
+          Envoyer ma demande
+        </Button>
+        <div style={{ ...T.caption, color: C.faint, textAlign: "center", marginTop: 8 }}>
+          Les électriciens disponibles dans votre ville verront votre demande.
+        </div>
+      </div>
+    </Sheet>
+  );
+}
+
+/* ================================================================== */
+/* Demandes du client                                                  */
+/* ================================================================== */
+
+export function DemandesClient({
+  demandes,
+  profil,
+  onCancel,
+  onTerminer,
+  onMessage,
+  onOpenProfile,
+  onNew,
+}) {
+  return (
+    <div className="eb-fade" style={{ padding: "16px 14px 0" }}>
+      <SectionTitle
+        action={
+          <Badge tone="neutral">
+            {demandes.length} demande{demandes.length > 1 ? "s" : ""}
+          </Badge>
+        }
+      >
+        Mes demandes
+      </SectionTitle>
+
+      <Button
+        full
+        icon={<Zap size={16} />}
+        onClick={onNew}
+        style={{ marginBottom: 14 }}
+      >
+        Nouvelle demande
+      </Button>
+
+      {demandes.length === 0 ? (
+        <EmptyState
+          icon={<Wrench size={22} />}
+          title="Aucune demande pour le moment"
+          text="Décrivez un dépannage ou une installation : les électriciens disponibles vous répondront."
+        />
+      ) : (
+        demandes.map((d) => {
+          const electricien = d.assignedTo
+            ? {
+                id: d.assignedTo,
+                name: d.assignedToName || "Électricien",
+                ville: d.assignedToVille || "",
+                specialite: "",
+              }
+            : null;
+          const type = TYPES_DEMANDE[d.type] || TYPES_DEMANDE.depannage;
+          return (
+            <Card key={d.id} style={{ padding: 14, marginBottom: 10 }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  marginBottom: 8,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                  <span
+                    style={{
+                      width: 30,
+                      height: 30,
+                      borderRadius: 9,
+                      background:
+                        d.type === "depannage" ? C.dangerSoft : C.infoSoft,
+                      color: d.type === "depannage" ? C.danger : C.info,
+                      display: "grid",
+                      placeItems: "center",
+                    }}
+                  >
+                    <IconeType type={d.type} size={15} />
+                  </span>
+                  <div>
+                    <div style={{ ...T.smallStrong, color: C.text }}>
+                      {type.label}
+                    </div>
+                    <div style={{ ...T.caption, color: C.faint }}>
+                      {timeAgo(d.createdAt) || "à l'instant"}
+                    </div>
+                  </div>
+                </div>
+                <BadgeStatut statut={d.statut} />
+              </div>
+
+              <p style={{ ...T.small, color: C.textSoft, margin: "0 0 7px" }}>
+                {d.description}
+              </p>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  ...T.caption,
+                  color: C.faint,
+                }}
+              >
+                <MapPin size={12} />
+                {[d.quartier, d.ville].filter(Boolean).join(", ")}
+              </div>
+
+              {electricien && d.statut !== "annulee" && (
+                <div
+                  style={{
+                    marginTop: 10,
+                    padding: "9px 10px",
+                    borderRadius: R.md,
+                    background: C.bg,
+                    border: `1px solid ${C.border}`,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 9,
+                  }}
+                >
+                  <Avatar name={electricien.name} size={34} />
+                  <button
+                    onClick={() => onOpenProfile?.(electricien)}
+                    className="eb-btn"
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      textAlign: "left",
+                      background: "transparent",
+                      border: "none",
+                      cursor: "pointer",
+                      padding: 0,
+                    }}
+                  >
+                    <span style={{ display: "block", ...T.smallStrong, color: C.text }}>
+                      {electricien.name}
+                    </span>
+                    <span style={{ display: "block", ...T.caption, color: C.success }}>
+                      A accepté votre demande
+                    </span>
+                  </button>
+                  <button
+                    onClick={() => onMessage?.(electricien)}
+                    className="eb-btn"
+                    aria-label="Écrire à l'électricien"
+                    style={{
+                      width: 34,
+                      height: 34,
+                      borderRadius: "50%",
+                      background: C.accentSoft,
+                      border: `1px solid ${C.accentBorder}`,
+                      color: C.accent,
+                      display: "grid",
+                      placeItems: "center",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <MessageCircle size={15} />
+                  </button>
+                </div>
+              )}
+
+              {d.statut === "ouverte" && (
+                <div style={{ display: "flex", gap: 8, marginTop: 11 }}>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    full
+                    icon={<XCircle size={14} />}
+                    onClick={() => onCancel?.(d)}
+                  >
+                    Annuler
+                  </Button>
+                </div>
+              )}
+              {d.statut === "acceptee" && (
+                <div style={{ display: "flex", gap: 8, marginTop: 11 }}>
+                  <Button
+                    variant="success"
+                    size="sm"
+                    full
+                    icon={<CheckCircle2 size={14} />}
+                    onClick={() => onTerminer?.(d)}
+                  >
+                    Marquer comme résolue
+                  </Button>
+                </div>
+              )}
+            </Card>
+          );
+        })
+      )}
+    </div>
+  );
+}
+
+/* ================================================================== */
+/* Interventions de l'électricien                                      */
+/* ================================================================== */
+
+export function InterventionsElectricien({
+  demandes,
+  profil,
+  onAccepter,
+  onTerminer,
+  onMessage,
+}) {
+  const ouvertes = trierDemandes(
+    demandes.filter((d) => d.statut === "ouverte"),
+    profil
+  );
+  const mesInterventions = demandes.filter(
+    (d) => d.assignedTo === profil.id && d.statut === "acceptee"
+  );
+
+  return (
+    <div className="eb-fade" style={{ padding: "16px 14px 0" }}>
+      <SectionTitle
+        action={<Badge tone={ouvertes.length ? "accent" : "neutral"}>{ouvertes.length}</Badge>}
+      >
+        Demandes proches
+      </SectionTitle>
+
+      {ouvertes.length === 0 ? (
+        <Card
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 9,
+            padding: 14,
+            marginBottom: 18,
+            background: "transparent",
+            borderStyle: "dashed",
+          }}
+        >
+          <Clock size={16} style={{ color: C.faint }} />
+          <span style={{ ...T.caption, color: C.faint }}>
+            Aucune demande ouverte pour le moment. Restez disponible !
+          </span>
+        </Card>
+      ) : (
+        ouvertes.map((d) => {
+          const distance = distanceKm(positionDe(profil), positionDe({ ...d, id: d.id }));
+          return (
+            <Card key={d.id} style={{ padding: 14, marginBottom: 10 }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  marginBottom: 7,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                  <span
+                    style={{
+                      width: 30,
+                      height: 30,
+                      borderRadius: 9,
+                      background:
+                        d.type === "depannage" ? C.dangerSoft : C.infoSoft,
+                      color: d.type === "depannage" ? C.danger : C.info,
+                      display: "grid",
+                      placeItems: "center",
+                    }}
+                  >
+                    <IconeType type={d.type} size={15} />
+                  </span>
+                  <div>
+                    <div style={{ ...T.smallStrong, color: C.text }}>
+                      {TYPES_DEMANDE[d.type]?.label || "Demande"}
+                    </div>
+                    <div style={{ ...T.caption, color: C.faint }}>
+                      {timeAgo(d.createdAt) || "à l'instant"}
+                    </div>
+                  </div>
+                </div>
+                {distance != null && (
+                  <Badge tone="info">{formatDistance(distance)}</Badge>
+                )}
+              </div>
+              <p style={{ ...T.small, color: C.textSoft, margin: "0 0 7px" }}>
+                {d.description}
+              </p>
+              <div style={{ ...T.caption, color: C.faint, display: "flex", gap: 6, alignItems: "center" }}>
+                <MapPin size={12} />
+                {[d.quartier, d.ville].filter(Boolean).join(", ")}
+              </div>
+              <Button
+                variant="success"
+                size="sm"
+                full
+                icon={<CheckCircle2 size={14} />}
+                onClick={() => onAccepter?.(d)}
+                style={{ marginTop: 10 }}
+              >
+                Accepter l'intervention
+              </Button>
+            </Card>
+          );
+        })
+      )}
+
+      <SectionTitle
+        action={<Badge tone="neutral">{mesInterventions.length}</Badge>}
+        style={{ marginTop: 20 }}
+      >
+        Mes interventions
+      </SectionTitle>
+
+      {mesInterventions.length === 0 ? (
+        <EmptyState
+          icon={<Wrench size={22} />}
+          title="Aucune intervention en cours"
+          text="Acceptez une demande pour la retrouver ici."
+        />
+      ) : (
+        mesInterventions.map((d) => (
+          <Card key={d.id} style={{ padding: 14, marginBottom: 10 }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+                marginBottom: 8,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+                <Avatar name={d.clientName || "Client"} size={36} />
+                <div>
+                  <div style={{ ...T.smallStrong, color: C.text }}>
+                    {d.clientName || "Client"}
+                  </div>
+                  <div style={{ ...T.caption, color: C.faint }}>
+                    {[d.quartier, d.ville].filter(Boolean).join(", ")}
+                  </div>
+                </div>
+              </div>
+              <Badge tone="info">En cours</Badge>
+            </div>
+            <p style={{ ...T.small, color: C.textSoft, margin: "0 0 8px" }}>
+              {d.description}
+            </p>
+            {d.clientPhone && (
+              <a
+                href={`tel:${d.clientPhone}`}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  ...T.caption,
+                  color: C.success,
+                  textDecoration: "none",
+                  marginBottom: 8,
+                }}
+              >
+                <Phone size={13} /> {d.clientPhone}
+              </a>
+            )}
+            <div style={{ display: "flex", gap: 8 }}>
+              <Button
+                variant="secondary"
+                size="sm"
+                full
+                icon={<MessageCircle size={14} />}
+                onClick={() =>
+                  onMessage?.({
+                    id: d.clientId,
+                    name: d.clientName || "Client",
+                  })
+                }
+              >
+                Message
+              </Button>
+              <Button
+                variant="success"
+                size="sm"
+                full
+                icon={<CheckCircle2 size={14} />}
+                onClick={() => onTerminer?.(d)}
+              >
+                Terminer
+              </Button>
+            </div>
+          </Card>
+        ))
+      )}
+    </div>
+  );
+}
+
+function trierDemandes(demandes, profil) {
+  const moi = positionDe(profil);
+  return [...demandes]
+    .map((d) => ({
+      ...d,
+      _distance: distanceKm(moi, positionDe({ ...d, id: d.id })),
+    }))
+    .sort((a, b) => {
+      const memeVilleA =
+        (a.ville || "").trim().toLowerCase() ===
+        (profil?.ville || "").trim().toLowerCase()
+          ? 0
+          : 1;
+      const memeVilleB =
+        (b.ville || "").trim().toLowerCase() ===
+        (profil?.ville || "").trim().toLowerCase()
+          ? 0
+          : 1;
+      if (memeVilleA !== memeVilleB) return memeVilleA - memeVilleB;
+      if (a._distance != null && b._distance != null) {
+        return a._distance - b._distance;
+      }
+      return 0;
+    });
+}

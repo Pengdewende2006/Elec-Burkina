@@ -6,6 +6,7 @@
 //   message   → message privé (vérifie qu'une conversation existe)
 //   comment   → commentaire sur une publication (notifie l'auteur)
 //   review    → nouvel avis sur un profil (notifie la personne notée)
+//   demande   → demande d'intervention (client → électricien, ou inverse)
 //   approval  → compte approuvé (admin uniquement)
 //   post      → nouvelle publication (tous les membres)
 //   mission   → nouvelle mission (tous les membres)
@@ -20,6 +21,7 @@ const ROUTES = {
   message: "messages",
   comment: "feed",
   review: "profile",
+  demande: "demandes",
   post: "feed",
   mission: "feed",
   approval: "profile",
@@ -266,6 +268,23 @@ module.exports = async function handler(req, res) {
         .get();
       if (!avis.exists) {
         return res.status(403).json({ error: "Avis introuvable" });
+      }
+    } else if (type === "demande") {
+      // Demande d'intervention : elle doit exister et appartenir à l'appelant,
+      // ou l'appelant doit en être l'électricien attribué.
+      if (!payloadData.demandeId) {
+        return res.status(400).json({ error: "demandeId requis" });
+      }
+      const demande = await db
+        .collection("demandes")
+        .doc(payloadData.demandeId)
+        .get();
+      if (!demande.exists) {
+        return res.status(404).json({ error: "Demande introuvable" });
+      }
+      const d = demande.data() || {};
+      if (d.clientId !== callerUid && d.assignedTo !== callerUid) {
+        return res.status(403).json({ error: "Demande non autorisée" });
       }
     } else {
       return res.status(400).json({ error: "Type non autorisé pour un destinataire unique" });

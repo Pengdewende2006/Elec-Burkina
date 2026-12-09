@@ -662,6 +662,254 @@ test("un membre peut retirer sa candidature", async () => {
   );
 });
 
+/* ------------------------- Espace client et demandes ------------------------- */
+
+test("un client peut créer un compte approuvé immédiatement", async () => {
+  await assertSucceeds(
+    setDoc(doc(dbFor("client1", { email: "client1@test.com" }), "users", "client1"), {
+      name: "Client Un",
+      email: "client1@test.com",
+      approved: true,
+      role: "client",
+      ville: "Ouagadougou",
+      phone: "+226 70 00 00 00",
+      bio: "",
+      createdAt: serverTimestamp(),
+    })
+  );
+});
+
+test("un client ne peut pas s'inscrire comme administrateur", async () => {
+  await assertFails(
+    setDoc(doc(dbFor("client2", { email: "client2@test.com" }), "users", "client2"), {
+      name: "Client Deux",
+      email: "client2@test.com",
+      approved: true,
+      role: "admin",
+      ville: "Ouagadougou",
+      createdAt: serverTimestamp(),
+    })
+  );
+});
+
+test("un électricien peut signaler sa présence et son usage de DimZagre", async () => {
+  await assertSucceeds(
+    updateDoc(doc(dbFor("alice"), "users", "alice"), {
+      online: true,
+      lastSeen: serverTimestamp(),
+      disponible: true,
+      position: { lat: 12.37, lng: -1.52 },
+      dimzagreUses: 3,
+      dimzagreLastUsed: serverTimestamp(),
+    })
+  );
+});
+
+test("une position hors limites est refusée", async () => {
+  await assertFails(
+    updateDoc(doc(dbFor("alice"), "users", "alice"), {
+      position: { lat: 200, lng: 1 },
+    })
+  );
+});
+
+async function seedClientEtDemande() {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "users", "claire"), {
+      name: "Claire",
+      email: "claire@test.com",
+      approved: true,
+      role: "client",
+      ville: "Ouagadougou",
+      bio: "",
+      fcmTokens: [],
+      createdAt: new Date(),
+    });
+    await setDoc(doc(db, "users", "client-other"), {
+      name: "Autre client",
+      email: "client-other@test.com",
+      approved: true,
+      role: "client",
+      ville: "Ouagadougou",
+      bio: "",
+      fcmTokens: [],
+      createdAt: new Date(),
+    });
+    await setDoc(doc(db, "demandes", "demande1"), {
+      clientId: "claire",
+      clientName: "Claire",
+      clientPhone: "+226 70 00 00 00",
+      type: "depannage",
+      description: "Plus de courant dans le salon",
+      ville: "Ouagadougou",
+      quartier: "Tanghin",
+      position: null,
+      statut: "ouverte",
+      assignedTo: "",
+      assignedToName: "",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+  });
+}
+
+test("un client peut créer une demande de dépannage", async () => {
+  await seedClientEtDemande();
+  await assertSucceeds(
+    addDoc(collection(dbFor("claire"), "demandes"), {
+      clientId: "claire",
+      clientName: "Claire",
+      clientPhone: "+226 70 00 00 00",
+      type: "depannage",
+      description: "Court-circuit dans la cuisine",
+      ville: "Ouagadougou",
+      quartier: "Tanghin",
+      position: null,
+      statut: "ouverte",
+      assignedTo: "",
+      assignedToName: "",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("on ne peut pas créer une demande au nom d'un autre client", async () => {
+  await seedClientEtDemande();
+  await assertFails(
+    addDoc(collection(dbFor("claire"), "demandes"), {
+      clientId: "alice",
+      clientName: "Alice",
+      clientPhone: "",
+      type: "installation",
+      description: "Faux",
+      ville: "Ouagadougou",
+      quartier: "",
+      position: null,
+      statut: "ouverte",
+      assignedTo: "",
+      assignedToName: "",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("un client ne peut pas créer une demande avec une note préremplie", async () => {
+  await seedClientEtDemande();
+  await assertFails(
+    addDoc(collection(dbFor("claire"), "demandes"), {
+      clientId: "claire",
+      clientName: "Claire",
+      clientPhone: "",
+      type: "depannage",
+      description: "Faux",
+      ville: "Ouagadougou",
+      quartier: "",
+      position: null,
+      statut: "acceptee",
+      assignedTo: "alice",
+      assignedToName: "Alice",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("le client lit sa demande, un autre client ne peut pas", async () => {
+  await seedClientEtDemande();
+  await assertSucceeds(
+    getDoc(doc(dbFor("claire"), "demandes", "demande1"))
+  );
+  await assertFails(
+    getDoc(doc(dbFor("client-other"), "demandes", "demande1"))
+  );
+});
+
+test("un électricien peut lire une demande ouverte", async () => {
+  await seedClientEtDemande();
+  await assertSucceeds(
+    getDoc(doc(dbFor("alice"), "demandes", "demande1"))
+  );
+});
+
+test("un électricien accepte une demande ouverte", async () => {
+  await seedClientEtDemande();
+  await assertSucceeds(
+    updateDoc(doc(dbFor("alice"), "demandes", "demande1"), {
+      statut: "acceptee",
+      assignedTo: "alice",
+      assignedToName: "Alice",
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("un client ne peut pas accepter sa propre demande", async () => {
+  await seedClientEtDemande();
+  await assertFails(
+    updateDoc(doc(dbFor("claire"), "demandes", "demande1"), {
+      statut: "acceptee",
+      assignedTo: "claire",
+      assignedToName: "Claire",
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("le client annule sa demande puis l'électricien clôture celle acceptée", async () => {
+  await seedClientEtDemande();
+  await assertSucceeds(
+    updateDoc(doc(dbFor("claire"), "demandes", "demande1"), {
+      statut: "annulee",
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await updateDoc(doc(ctx.firestore(), "demandes", "demande1"), {
+      statut: "acceptee",
+      assignedTo: "alice",
+      assignedToName: "Alice",
+    });
+  });
+
+  await assertSucceeds(
+    updateDoc(doc(dbFor("alice"), "demandes", "demande1"), {
+      statut: "terminee",
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("un électricien non attribué ne peut pas clôturer une intervention", async () => {
+  await seedClientEtDemande();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await updateDoc(doc(ctx.firestore(), "demandes", "demande1"), {
+      statut: "acceptee",
+      assignedTo: "alice",
+      assignedToName: "Alice",
+    });
+  });
+  await assertFails(
+    updateDoc(doc(dbFor("bob"), "demandes", "demande1"), {
+      statut: "terminee",
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("l'administrateur peut annuler n'importe quelle demande", async () => {
+  await seedClientEtDemande();
+  await assertSucceeds(
+    updateDoc(doc(adminDb(), "demandes", "demande1"), {
+      statut: "annulee",
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
 /* ------------------------- Configuration de l'app ------------------------- */
 
 test("la version de l'app est lisible sans être connecté", async () => {

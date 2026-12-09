@@ -179,6 +179,35 @@ button {
   animation: eb-pulse 2.4s ease-in-out infinite;
 }
 
+/* Marqueurs Leaflet dessinés en HTML (voir src/client/Carte.js) */
+.eb-map-marker {
+  background: transparent;
+  border: none;
+}
+
+@keyframes ebPulse {
+  0% {
+    transform: scale(0.65);
+    opacity: 0.35;
+  }
+  70% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+
+.leaflet-container {
+  font-family: 'Inter', system-ui, sans-serif;
+}
+
+.leaflet-popup-content-wrapper {
+  border-radius: 12px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .eb-fade,
   .eb-sheet,
