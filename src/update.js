@@ -19,6 +19,24 @@ const VERSION_DOC = doc(db, "appConfig", "version");
 // mise à jour à chaud). Lue avant que le plugin ne soit sollicité.
 const OTA_KEY = "eb_ota_version";
 
+// Dernière erreur rencontrée pendant une mise à jour à chaud (affichée
+// dans l'espace administrateur pour faciliter le diagnostic).
+const OTA_ERREUR_KEY = "eb_ota_erreur";
+
+// Première APK qui embarque le module de mise à jour à chaud. En dessous,
+// il faut encore passer par une installation manuelle.
+export const PREMIERE_VERSION_OTA = 55;
+
+/**
+ * Vrai si cette version native sait appliquer les paquets web à chaud.
+ */
+export function otaSupporte(codeNatif) {
+  return (
+    Capacitor.isNativePlatform() &&
+    Number(codeNatif) >= PREMIERE_VERSION_OTA
+  );
+}
+
 /**
  * À appeler au démarrage de l'application native. Permet au plugin de
  * valider le paquet courant : si le nouveau paquet plante, il est annulé
@@ -71,12 +89,19 @@ export async function checkForUpdate() {
 
     // Si le même numéro de version a déjà été appliqué via la mise à jour
     // à chaud, inutile de proposer une APK : l'app tourne déjà sur le
-    // dernier contenu. On ne force l'APK que si la version exige une
-    // nouvelle base native (nouveau module, permission…).
+    // dernier contenu. Idem pour tous les téléphones qui possèdent le
+    // module : les changements d'interface passent par lui, on ne les
+    // dérange plus avec une installation.
     const minimum = Number(data.minNativeCode) || 0;
     const nativeRequise = minimum > installed.code;
     const ota = Number(localStorage.getItem(OTA_KEY)) || 0;
-    if (!nativeRequise && ota >= latest) return null;
+    const paquetWeb = !!data.bundleUrl && !!Number(data.bundleVersion);
+    if (
+      !nativeRequise &&
+      (ota >= latest || (otaSupporte(installed.code) && paquetWeb))
+    ) {
+      return null;
+    }
 
     return { ...data, installed };
   } catch (e) {
@@ -159,11 +184,15 @@ export async function checkBundleUpdate(onProgress) {
     onProgress?.(100);
     // Mémorisé avant `set` : `set` détruit le contexte JavaScript.
     localStorage.setItem(OTA_KEY, String(cible));
+    localStorage.removeItem(OTA_ERREUR_KEY);
     // `set` active le paquet et relance l'interface immédiatement.
     await CapacitorUpdater.set({ id: bundle.id });
     return bundle;
   } catch (e) {
     console.log("checkBundleUpdate:", e);
+    enregistrerErreurOta(
+      e?.message || e?.errorMessage || "Téléchargement du paquet impossible"
+    );
     return null;
   } finally {
     try {
@@ -172,6 +201,64 @@ export async function checkBundleUpdate(onProgress) {
       // ignore
     }
   }
+}
+
+function enregistrerErreurOta(message) {
+  try {
+    localStorage.setItem(OTA_ERREUR_KEY, String(message).slice(0, 300));
+  } catch (e) {
+    // localStorage indisponible : rien à faire.
+  }
+}
+
+/**
+ * Rassemble tout ce qui permet de comprendre l'état des mises à jour sur
+ * un téléphone : version native, paquet web actif, version publiée et
+ * dernière erreur rencontrée. Affiché dans l'espace administrateur.
+ */
+export async function diagnosticMiseAJour() {
+  const native = await getInstalledVersion();
+
+  let bundle = null;
+  let plugin = "";
+  let moduleAbsent = false;
+  if (Capacitor.isNativePlatform()) {
+    try {
+      bundle = (await CapacitorUpdater.current()).bundle;
+    } catch (e) {
+      moduleAbsent = true;
+    }
+    try {
+      plugin = (await CapacitorUpdater.getPluginVersion()).version || "";
+    } catch (e) {
+      // Version du plugin inconnue : sans conséquence.
+    }
+  }
+
+  let publie = null;
+  try {
+    const snap = await getDoc(VERSION_DOC);
+    if (snap.exists()) publie = snap.data();
+  } catch (e) {
+    // Lecture publique : en cas d'échec réseau, on affiche l'état local.
+  }
+
+  let derniereErreur = "";
+  try {
+    derniereErreur = localStorage.getItem(OTA_ERREUR_KEY) || "";
+  } catch (e) {
+    // localStorage indisponible.
+  }
+
+  return {
+    native,
+    bundle,
+    plugin,
+    moduleAbsent,
+    publie,
+    otaSupporte: otaSupporte(native?.code),
+    derniereErreur,
+  };
 }
 
 /**
@@ -190,12 +277,17 @@ export async function fetchLatestRelease() {
   const asset = assets.find((a) => a.name.endsWith(".apk"));
   const bundle = assets.find((a) => a.name === "www.zip");
   if (!match || !asset) throw new Error("Release inattendue");
+  if (!bundle) {
+    throw new Error(
+      "Le paquet web (www.zip) n'est pas encore attaché à la release. Réessayez dans une minute."
+    );
+  }
 
   return {
     latestVersionCode: Number(match[1]),
     latestVersionName: rel.tag_name.replace(/^v/, ""),
     apkUrl: asset.browser_download_url,
-    bundleUrl: bundle ? bundle.browser_download_url : "",
+    bundleUrl: bundle.browser_download_url,
     notes: rel.name || "",
     mandatory: false,
   };

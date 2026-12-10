@@ -101,6 +101,7 @@ import {
 import {
   checkForUpdate,
   checkBundleUpdate,
+  diagnosticMiseAJour,
   fetchLatestRelease,
   publishVersion,
   openUpdate
@@ -187,6 +188,7 @@ export default function App() {
   const majEnCoursRef = useRef(false);
   const [ghRelease, setGhRelease] = useState(null);
   const [publishing, setPublishing] = useState(false);
+  const [changementsNatifs, setChangementsNatifs] = useState(false);
   const [search, setSearch] = useState("");
   const [posting, setPosting] = useState(false);
   const [feedLimit, setFeedLimit] = useState(20);
@@ -1043,7 +1045,7 @@ export default function App() {
       setGhRelease(rel);
       showNotif(`Release ${rel.latestVersionName} trouvée`);
     } catch (e) {
-      showNotif("Lecture de GitHub impossible", "error");
+      showNotif(e?.message || "Lecture de GitHub impossible", "error");
     }
   };
 
@@ -1051,8 +1053,15 @@ export default function App() {
     if (!ghRelease) return;
     setPublishing(true);
     try {
-      await publishVersion(ghRelease);
-      showNotif("Mise à jour publiée !");
+      await publishVersion({
+        ...ghRelease,
+        minNativeCode: changementsNatifs ? ghRelease.latestVersionCode : 0,
+      });
+      showNotif(
+        changementsNatifs
+          ? "Publication faite : APK requise pour cette version."
+          : "Mise à jour publiée !"
+      );
       notifyAll({
         type: "update",
         title: "Mise à jour disponible",
@@ -1060,6 +1069,7 @@ export default function App() {
         data: { version: ghRelease.latestVersionName },
       });
       setGhRelease(null);
+      setChangementsNatifs(false);
       await verifierMiseAJour();
     } catch (e) {
       showNotif("Publication impossible", "error");
@@ -2599,6 +2609,8 @@ export default function App() {
                   proposée que si la version ajoute des éléments natifs.
                 </p>
 
+                <BlocDiagnostic />
+
                 {ghRelease ? (
                   <>
                     <div
@@ -2627,6 +2639,27 @@ export default function App() {
                         <Badge tone="accent">{ghRelease.latestVersionName}</Badge>
                       </div>
                     </div>
+                    <label
+                      style={{
+                        display: "flex",
+                        alignItems: "flex-start",
+                        gap: 8,
+                        marginBottom: 10,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={changementsNatifs}
+                        onChange={(e) => setChangementsNatifs(e.target.checked)}
+                        style={{ marginTop: 2 }}
+                      />
+                      <span style={{ ...T.caption, color: C.muted }}>
+                        Cette version contient des changements natifs (nouveau
+                        plugin, permission, icône…). Les téléphones devront
+                        alors installer l'APK.
+                      </span>
+                    </label>
                     <Button
                       variant="success"
                       full
@@ -5354,6 +5387,91 @@ function BarreMiseAJour({ percent = 0 }) {
       <div style={{ ...T.caption, color: C.faint, marginTop: 6 }}>
         L'application redémarre automatiquement à la fin, sans installation.
       </div>
+    </div>
+  );
+}
+
+/* ================================================================== */
+/* Diagnostic de mise à jour (espace administrateur)                   */
+/* ================================================================== */
+
+function BlocDiagnostic() {
+  const [diag, setDiag] = useState(null);
+
+  useEffect(() => {
+    let vivant = true;
+    diagnosticMiseAJour()
+      .then((d) => {
+        if (vivant) setDiag(d);
+      })
+      .catch(() => {});
+    return () => {
+      vivant = false;
+    };
+  }, []);
+
+  if (!diag) return null;
+
+  const native = diag.native;
+  const contenu = diag.bundle?.version || "contenu d'origine";
+  const publie = diag.publie?.latestVersionName || "non publiée";
+  const lignes = [
+    [
+      "Application installée",
+      native ? `${native.name || "version inconnue"} (APK)` : "version web",
+    ],
+    ["Contenu actif", contenu],
+    ["Version publiée", publie],
+    [
+      "Mise à jour à chaud",
+      diag.moduleAbsent
+        ? "module absent"
+        : diag.otaSupporte
+          ? `active${diag.plugin ? ` (module ${diag.plugin})` : ""}`
+          : "APK à installer une fois",
+    ],
+  ];
+
+  return (
+    <div
+      style={{
+        background: C.bg,
+        border: `1px solid ${C.border}`,
+        borderRadius: R.md,
+        padding: "10px 12px",
+        marginBottom: 12,
+      }}
+    >
+      <div style={{ ...T.overline, color: C.faint, marginBottom: 6 }}>
+        Sur ce téléphone
+      </div>
+      {lignes.map(([label, valeur]) => (
+        <div
+          key={label}
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            gap: 10,
+            ...T.caption,
+            color: C.muted,
+            padding: "2px 0",
+          }}
+        >
+          <span style={{ color: C.faint }}>{label}</span>
+          <span style={{ color: C.textSoft, textAlign: "right" }}>{valeur}</span>
+        </div>
+      ))}
+      {native && !diag.otaSupporte && (
+        <div style={{ ...T.caption, color: C.accent, marginTop: 6 }}>
+          Cette installation est trop ancienne pour les mises à jour
+          automatiques : installez une fois l'APK 1.0.55 ou plus récente.
+        </div>
+      )}
+      {diag.derniereErreur && (
+        <div style={{ ...T.caption, color: C.danger, marginTop: 6 }}>
+          Dernière erreur : {diag.derniereErreur}
+        </div>
+      )}
     </div>
   );
 }
