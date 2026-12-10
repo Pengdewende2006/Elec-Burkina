@@ -471,6 +471,19 @@ test("un membre peut laisser un avis à un autre membre", async () => {
   );
 });
 
+test("un client peut lier son avis à une demande terminée", async () => {
+  await assertSucceeds(
+    setDoc(doc(dbFor("bob"), "users", "alice", "avis", "bob"), {
+      from: "bob",
+      fromName: "Bob",
+      note: 4,
+      texte: "Travail correct",
+      demandeId: "demande1",
+      createdAt: serverTimestamp(),
+    })
+  );
+});
+
 test("on ne peut pas se donner un avis à soi-même", async () => {
   await assertFails(
     setDoc(doc(dbFor("alice"), "users", "alice", "avis", "alice"), {
@@ -906,6 +919,114 @@ test("l'administrateur peut annuler n'importe quelle demande", async () => {
   await assertSucceeds(
     updateDoc(doc(adminDb(), "demandes", "demande1"), {
       statut: "annulee",
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("un client joint des photos et un budget à sa demande", async () => {
+  await seedClientEtDemande();
+  await assertSucceeds(
+    addDoc(collection(dbFor("claire"), "demandes"), {
+      clientId: "claire",
+      clientName: "Claire",
+      clientPhone: "+226 70 00 00 00",
+      type: "depannage",
+      description: "Tableau qui disjoncte",
+      ville: "Ouagadougou",
+      quartier: "Tanghin",
+      budget: 25000,
+      photos: [
+        "https://exemple.test/tableau.jpg",
+        "https://exemple.test/disjoncteur.jpg",
+      ],
+      position: null,
+      statut: "ouverte",
+      assignedTo: "",
+      assignedToName: "",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("une demande avec plus de 3 photos est refusée", async () => {
+  await seedClientEtDemande();
+  await assertFails(
+    addDoc(collection(dbFor("claire"), "demandes"), {
+      clientId: "claire",
+      clientName: "Claire",
+      clientPhone: "",
+      type: "depannage",
+      description: "Trop de photos",
+      ville: "Ouagadougou",
+      quartier: "",
+      budget: 0,
+      photos: ["a", "b", "c", "d"],
+      position: null,
+      statut: "ouverte",
+      assignedTo: "",
+      assignedToName: "",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("un budget négatif est refusé", async () => {
+  await seedClientEtDemande();
+  await assertFails(
+    addDoc(collection(dbFor("claire"), "demandes"), {
+      clientId: "claire",
+      clientName: "Claire",
+      clientPhone: "",
+      type: "installation",
+      description: "Budget invalide",
+      ville: "Ouagadougou",
+      quartier: "",
+      budget: -1000,
+      photos: [],
+      position: null,
+      statut: "ouverte",
+      assignedTo: "",
+      assignedToName: "",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("le client note une intervention terminée", async () => {
+  await seedClientEtDemande();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await updateDoc(doc(ctx.firestore(), "demandes", "demande1"), {
+      statut: "terminee",
+      assignedTo: "alice",
+      assignedToName: "Alice",
+    });
+  });
+  await assertSucceeds(
+    updateDoc(doc(dbFor("claire"), "demandes", "demande1"), {
+      avisClient: true,
+      avisNote: 5,
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("un électricien ne peut pas noter à la place du client", async () => {
+  await seedClientEtDemande();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await updateDoc(doc(ctx.firestore(), "demandes", "demande1"), {
+      statut: "terminee",
+      assignedTo: "alice",
+      assignedToName: "Alice",
+    });
+  });
+  await assertFails(
+    updateDoc(doc(dbFor("alice"), "demandes", "demande1"), {
+      avisClient: true,
+      avisNote: 5,
       updatedAt: serverTimestamp(),
     })
   );

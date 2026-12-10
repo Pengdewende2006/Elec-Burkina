@@ -10,6 +10,11 @@
 const MAX_SIZE = 1600;
 const QUALITY = 0.82;
 
+// Espace Cloudinary public utilisé pour les photos de l'application
+// (publications, et désormais photos jointes aux demandes).
+const CLOUDINARY_CLOUD = "doqq7quf4";
+const CLOUDINARY_UPLOAD_PRESET = "elec_burkina";
+
 async function chargerBitmap(file) {
   if (typeof createImageBitmap === "function") {
     try {
@@ -76,4 +81,30 @@ export async function compressImage(file) {
 
   const nom = (file.name || "photo").replace(/\.[^.]+$/, "") + ".jpg";
   return new File([blob], nom, { type: "image/jpeg", lastModified: Date.now() });
+}
+
+/**
+ * Envoie une image vers Cloudinary et renvoie son URL publique.
+ */
+export async function uploadImage(file) {
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
+  formData.append("cloud_name", CLOUDINARY_CLOUD);
+  const res = await fetch(
+    `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD}/image/upload`,
+    { method: "POST", body: formData }
+  );
+  if (!res.ok) throw new Error("Upload échoué");
+  const data = await res.json();
+  if (!data.secure_url) throw new Error("URL absente");
+  return data.secure_url;
+}
+
+/**
+ * Compresse puis envoie une photo. Renvoie son URL publique.
+ */
+export async function uploadPhoto(file) {
+  const optimisee = await compressImage(file);
+  return uploadImage(optimisee);
 }

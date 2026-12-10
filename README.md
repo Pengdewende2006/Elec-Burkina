@@ -21,6 +21,18 @@ Application pour électricien
 - **Filtres annuaire** : les membres se filtrent par ville et par spécialité en
   plus de la recherche texte.
 
+## Demandes de dépannage et d'installation
+
+- **Photos et budget** : le client joint jusqu'à 3 photos (compressées avant
+  envoi) et un budget indicatif, affichés aux électriciens dans la liste et
+  sur la carte des demandes.
+- **Avis après intervention** : à la clôture, le client est invité à noter
+  l'électricien (1 à 5 étoiles + commentaire). L'avis est lié à la demande
+  (`demandes/{id}.avisClient`) et le bouton disparaît une fois noté.
+- **WhatsApp** : depuis un profil ou une intervention acceptée, un bouton
+  ouvre une discussion WhatsApp avec le numéro au format international
+  (8 chiffres burkinabè préfixés par `226`).
+
 ## Publications et mises à jour
 
 Chaque envoi sur `main` déclenche le workflow *Build Android APK*, qui :

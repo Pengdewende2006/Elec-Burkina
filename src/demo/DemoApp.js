@@ -164,6 +164,13 @@ const CLIENTS = [
   },
 ];
 
+// Vignette factice utilisée dans la démo pour illustrer les photos jointes.
+const PHOTO_DEMO =
+  "data:image/svg+xml;charset=utf-8," +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360"><rect width="480" height="360" fill="#1b2942"/><rect x="150" y="90" width="180" height="160" rx="12" fill="#24344f"/><text x="240" y="300" font-family="sans-serif" font-size="20" fill="#8aa0c0" text-anchor="middle">Photo (démo)</text></svg>'
+  );
+
 const DEMANDES_INITIALES = [
   {
     id: "d1",
@@ -189,6 +196,8 @@ const DEMANDES_INITIALES = [
     description: "Installer un tableau électrique et 6 prises dans une maison neuve.",
     ville: "Ouagadougou",
     quartier: "Ouaga 2000",
+    budget: 60000,
+    photos: [PHOTO_DEMO],
     position: { lat: 12.35, lng: -1.5 },
     statut: "acceptee",
     createdAt: ilYa(75),
@@ -209,6 +218,23 @@ const DEMANDES_INITIALES = [
     createdAt: ilYa(600),
     assignedTo: "e5",
     assignedToName: "Moussa Diallo",
+  },
+  {
+    id: "d4",
+    clientId: "client-demo",
+    clientName: "Awa Ouédraogo",
+    clientPhone: "+226 70 00 11 22",
+    type: "depannage",
+    description: "Remplacement d'un disjoncteur qui sautait sans cesse.",
+    ville: "Ouagadougou",
+    quartier: "Gounghin",
+    budget: 12000,
+    photos: [PHOTO_DEMO],
+    position: { lat: 12.36, lng: -1.54 },
+    statut: "terminee",
+    createdAt: ilYa(1500),
+    assignedTo: "e2",
+    assignedToName: "Aminata Sawadogo",
   },
 ];
 
@@ -300,7 +326,10 @@ export default function DemoApp() {
   const [onglet, setOnglet] = useState(params.get("onglet") || "accueil");
   const [demandes, setDemandes] = useState(DEMANDES_INITIALES);
   const [conversations] = useState(CONVERSATIONS_DEMO);
-  const [sheet, setSheet] = useState({ open: false, type: "depannage" });
+  const [sheet, setSheet] = useState({
+    open: params.get("demande") === "1",
+    type: params.get("type") === "installation" ? "installation" : "depannage",
+  });
   const [nouveauMessageOpen, setNouveauMessageOpen] = useState(
     params.get("nouveau") === "1"
   );
@@ -576,6 +605,9 @@ export default function DemoApp() {
               profil={client}
               onCancel={annuler}
               onTerminer={terminer}
+              onNoter={(d) =>
+                notifier(`Notation de ${d.assignedToName || "l'électricien"} (démo)`)
+              }
               onMessage={(p) => notifier(`Message à ${p.name} (démo)`)}
               onOpenProfile={(p) => notifier(`Profil de ${p.name} (démo)`)}
               onNew={() => ouvrirDemande("depannage")}
@@ -784,6 +816,7 @@ export default function DemoApp() {
           profil={client}
           initialType={sheet.type}
           onSubmit={creerDemande}
+          uploadPhoto={async () => PHOTO_DEMO}
         />
       </div>
     </div>

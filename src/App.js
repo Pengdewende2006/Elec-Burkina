@@ -72,7 +72,7 @@ import {
   Radio
 } from "lucide-react";
 import { initPush, notifyUser, notifyAll } from "./push";
-import { compressImage } from "./images";
+import { uploadPhoto } from "./images";
 import DimZagre from "./dimzagre/DimZagre";
 import CarteElectriciens from "./client/Carte";
 import {
@@ -90,6 +90,7 @@ import CompletionProfil from "./client/CompletionProfil";
 import {
   estEnLigne,
   jourISO,
+  lienWhatsApp,
   normaliserVille,
   specialiteCanonique,
   toDateSafe,
@@ -111,6 +112,7 @@ import {
   T,
   R,
   SHADOW,
+  FONT_DISPLAY,
   S as LAYOUT,
   timeAgo
 } from "./theme";
@@ -134,8 +136,6 @@ import {
 } from "./ui";
 
 const ADMIN_EMAIL = "emailnabonswendepourde@gmail.com";
-const CLOUDINARY_CLOUD = "doqq7quf4";
-const CLOUDINARY_UPLOAD_PRESET = "elec_burkina";
 
 // Travaux qu'un administrateur peut confier à un responsable.
 // Les responsables peuvent aussi recevoir des travaux libres en plus.
@@ -199,6 +199,7 @@ export default function App() {
   const [notifsOpen, setNotifsOpen] = useState(false);
   const [demandeOpen, setDemandeOpen] = useState(false);
   const [demandeType, setDemandeType] = useState("depannage");
+  const [notation, setNotation] = useState(null);
   const [demandesActives, setDemandesActives] = useState([]);
   const [demandesAssignees, setDemandesAssignees] = useState([]);
   const [conversations, setConversations] = useState([]);
@@ -215,21 +216,6 @@ export default function App() {
   };
   showNotifRef.current = showNotif;
 
-  const uploadImage = async (file) => {
-    const formData = new FormData();
-    formData.append("file", file);
-    formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
-    formData.append("cloud_name", CLOUDINARY_CLOUD);
-    const res = await fetch(
-      `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD}/image/upload`,
-      { method: "POST", body: formData }
-    );
-    if (!res.ok) throw new Error("Upload échoué");
-    const data = await res.json();
-    if (!data.secure_url) throw new Error("URL absente");
-    return data.secure_url;
-  };
-
   const handleImageUpload = async (e) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
@@ -241,8 +227,7 @@ export default function App() {
     try {
       for (const file of files) {
         // On compresse avant l'envoi : 4 à 8 Mo deviennent ~200 Ko.
-        const optimisee = await compressImage(file);
-        const url = await uploadImage(optimisee);
+        const url = await uploadPhoto(file);
         setPostImages(prev => [...prev, url]);
       }
     } catch (err) {
@@ -817,6 +802,13 @@ export default function App() {
       description: donnees.description,
       ville: donnees.ville,
       quartier: donnees.quartier || "",
+      budget: Math.min(
+        10000000,
+        Math.max(0, Math.round(Number(donnees.budget) || 0))
+      ),
+      photos: (Array.isArray(donnees.photos) ? donnees.photos : [])
+        .filter((url) => typeof url === "string" && url.length > 0)
+        .slice(0, 3),
       position: donnees.position || null,
       statut: "ouverte",
       assignedTo: "",
@@ -907,26 +899,71 @@ export default function App() {
         updatedAt: serverTimestamp(),
       });
       showNotif("Intervention clôturée");
-      const autre =
-        demande.clientId === user.uid ? demande.assignedTo : demande.clientId;
+      const jeSuisClient = demande.clientId === user.uid;
+      const autre = jeSuisClient ? demande.assignedTo : demande.clientId;
       if (autre && autre !== user.uid) {
         notifyUser({
           toUid: autre,
           type: "demande",
-          title: demande.clientId === user.uid ? "Intervention clôturée" : "Intervention terminée",
-          body:
-            demande.clientId === user.uid
-              ? "Le client a marqué l'intervention comme résolue."
-              : "L'électricien a terminé l'intervention. Merci de votre confiance !",
+          title: jeSuisClient ? "Intervention clôturée" : "Intervention terminée",
+          body: jeSuisClient
+            ? "Le client a marqué l'intervention comme résolue."
+            : "L'électricien a terminé l'intervention. Prenez un instant pour le noter !",
           data: {
-            route: demande.clientId === user.uid ? "interventions" : "demandes",
+            route: jeSuisClient ? "interventions" : "demandes",
             demandeId: demande.id,
           },
         });
       }
+      // Le client est invité à noter l'électricien juste après la clôture.
+      if (jeSuisClient && demande.assignedTo && !demande.avisClient) {
+        setNotation(demande);
+      }
     } catch (e) {
       showNotif("Clôture impossible", "error");
     }
+  };
+
+  // Enregistre la note du client sur l'électricien et marque la demande
+  // comme évaluée (le bouton « Noter » disparaît ensuite).
+  const noterIntervention = async ({ note, texte }) => {
+    const demande = notation;
+    if (!demande || !demande.assignedTo) return;
+    const ref = doc(db, "users", demande.assignedTo, "avis", user.uid);
+    const existant = await getDoc(ref);
+    if (existant.exists()) {
+      // Un avis de ce client existe déjà : on le met à jour.
+      await updateDoc(ref, {
+        note,
+        texte: texte || "",
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        from: user.uid,
+        fromName: profile.name || "Client",
+        note,
+        texte: texte || "",
+        demandeId: demande.id,
+        createdAt: serverTimestamp(),
+      });
+    }
+    await updateDoc(doc(db, "demandes", demande.id), {
+      avisClient: true,
+      avisNote: note,
+      updatedAt: serverTimestamp(),
+    }).catch((e) => console.log("avisClient:", e.code));
+    notifyUser({
+      toUid: demande.assignedTo,
+      type: "review",
+      title: "Nouvel avis client",
+      body: `${profile.name || "Un client"} t'a laissé ${note} étoile${
+        note > 1 ? "s" : ""
+      } après une intervention.`,
+      data: { route: "profile" },
+    });
+    setNotation(null);
+    showNotif("Merci pour votre avis !");
   };
 
   // Suivi d'usage de DimZagre (visible dans le tableau de bord admin).
@@ -1260,6 +1297,14 @@ export default function App() {
     />
   ) : null;
 
+  const notationModal = notation ? (
+    <NotationSheet
+      demande={notation}
+      onClose={() => setNotation(null)}
+      onEnvoyer={noterIntervention}
+    />
+  ) : null;
+
   const barreMaj =
     otaProgress != null ? <BarreMiseAJour percent={otaProgress} /> : null;
 
@@ -1529,6 +1574,7 @@ export default function App() {
     <div style={{ ...LAYOUT.app, display: "flex", justifyContent: "center" }}>
       {barreMaj}
       {notification && <Toast n={notification} />}
+      {notationModal}
       {updateModal}
 
       <div
@@ -2255,6 +2301,7 @@ export default function App() {
               profil={profile}
               onCancel={annulerDemande}
               onTerminer={terminerDemande}
+              onNoter={setNotation}
               onMessage={openChat}
               onOpenProfile={setViewProfile}
               onNew={() => {
@@ -2960,6 +3007,7 @@ export default function App() {
         profil={profile}
         initialType={demandeType}
         onSubmit={creerDemande}
+        uploadPhoto={uploadPhoto}
       />
 
       <CompletionProfil
@@ -4083,10 +4131,138 @@ function ProfileSheet({
                     Fermer
                   </Button>
                 </div>
+                {person.phone && lienWhatsApp(person.phone) && (
+                  <a
+                    href={lienWhatsApp(
+                      person.phone,
+                      `Bonjour ${person.name || ""}, je vous contacte via ElecBurkina.`
+                    )}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="eb-btn"
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 8,
+                      width: "100%",
+                      height: 46,
+                      marginTop: 8,
+                      borderRadius: R.md,
+                      background: C.successSoft,
+                      border: "1px solid rgba(34,197,94,0.35)",
+                      color: C.success,
+                      textDecoration: "none",
+                      fontFamily: FONT_DISPLAY,
+                      fontWeight: 700,
+                      fontSize: 14.5,
+                    }}
+                  >
+                    <MessageCircle size={16} /> Contacter sur WhatsApp
+                  </a>
+                )}
               </>
             )}
           </>
         )}
+      </div>
+    </Sheet>
+  );
+}
+
+/* ================================================================== */
+/* Notation d'une intervention terminée                                */
+/* ================================================================== */
+
+function NotationSheet({ demande, onClose, onEnvoyer }) {
+  const [note, setNote] = useState(0);
+  const [texte, setTexte] = useState("");
+  const [envoi, setEnvoi] = useState(false);
+  const [erreur, setErreur] = useState("");
+
+  useEffect(() => {
+    if (demande) {
+      setNote(0);
+      setTexte("");
+      setErreur("");
+      setEnvoi(false);
+    }
+  }, [demande]);
+
+  const envoyer = async () => {
+    if (!note) {
+      setErreur("Choisissez une note de 1 à 5 étoiles.");
+      return;
+    }
+    setEnvoi(true);
+    setErreur("");
+    try {
+      await onEnvoyer({ note, texte: texte.trim() });
+    } catch (e) {
+      setErreur("Enregistrement impossible. Réessayez.");
+      setEnvoi(false);
+    }
+  };
+
+  return (
+    <Sheet open={!!demande} onClose={onClose}>
+      <div style={{ padding: "6px 20px 20px" }}>
+        <div style={{ ...T.overline, color: C.accent, marginBottom: 4 }}>
+          Intervention terminée
+        </div>
+        <h2 style={{ ...T.h1, margin: 0, fontSize: 21 }}>
+          Comment s'est passé le travail ?
+        </h2>
+        <p style={{ ...T.small, color: C.muted, margin: "8px 0 16px" }}>
+          Votre avis aide les autres clients à choisir le bon électricien.
+          {demande?.assignedToName
+            ? ` Vous évaluez ${demande.assignedToName}.`
+            : ""}
+        </p>
+
+        <div style={{ display: "flex", justifyContent: "center", marginBottom: 6 }}>
+          <Etoiles note={note} size={34} onChange={setNote} />
+        </div>
+        <div
+          style={{
+            textAlign: "center",
+            ...T.caption,
+            color: C.faint,
+            marginBottom: 14,
+          }}
+        >
+          {note > 0
+            ? ["", "Très insatisfait", "Insatisfait", "Correct", "Satisfait", "Excellent"][note]
+            : "Touchez les étoiles pour noter"}
+        </div>
+
+        <TextArea
+          label="Commentaire (facultatif)"
+          placeholder="Ex. Travail soigné, arrivé rapidement…"
+          value={texte}
+          onChange={(e) => setTexte(e.target.value)}
+          inputStyle={{ minHeight: 80 }}
+        />
+
+        {erreur && (
+          <div style={{ ...T.caption, color: C.danger, marginTop: 10 }}>
+            {erreur}
+          </div>
+        )}
+
+        <Button
+          full
+          size="lg"
+          loading={envoi}
+          icon={<Star size={16} />}
+          onClick={envoyer}
+          style={{ marginTop: 16 }}
+        >
+          Envoyer mon avis
+        </Button>
+        <Button variant="ghost" full onClick={onClose} style={{ marginTop: 8 }}>
+          Plus tard
+        </Button>
       </div>
     </Sheet>
   );

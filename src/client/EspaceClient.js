@@ -14,6 +14,9 @@ import {
   BadgeCheck,
   ChevronRight,
   CircleAlert,
+  ImagePlus,
+  Loader2,
+  Star,
 } from "lucide-react";
 import { C, T, R, timeAgo } from "../theme";
 import {
@@ -33,8 +36,10 @@ import {
   TYPES_DEMANDE,
   VILLES_NOMS,
   formatDistance,
+  formatFCFA,
   estEnLigne,
   disponiblePourIntervention,
+  lienWhatsApp,
   positionDe,
   distanceKm,
   trierProches,
@@ -47,6 +52,39 @@ function BadgeStatut({ statut }) {
 
 function IconeType({ type, size = 18 }) {
   return type === "depannage" ? <Zap size={size} /> : <Wrench size={size} />;
+}
+
+// Vignettes des photos jointes à une demande (3 au maximum).
+function PhotosDemande({ photos }) {
+  const liste = (photos || []).filter(Boolean).slice(0, 3);
+  if (liste.length === 0) return null;
+  return (
+    <div style={{ display: "flex", gap: 6, margin: "0 0 9px" }}>
+      {liste.map((url, i) => (
+        <a
+          key={`${url}-${i}`}
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          style={{ flex: 1, display: "block" }}
+        >
+          <img
+            src={url}
+            alt={`Photo ${i + 1} de la demande`}
+            loading="lazy"
+            style={{
+              width: "100%",
+              height: 74,
+              objectFit: "cover",
+              borderRadius: R.sm,
+              border: `1px solid ${C.border}`,
+              display: "block",
+            }}
+          />
+        </a>
+      ))}
+    </div>
+  );
 }
 
 export function ElectricienCard({ electricien, profil, onOpenProfile, onMessage }) {
@@ -381,16 +419,27 @@ const FORM_VIDE = {
   ville: "",
   quartier: "",
   phone: "",
+  budget: "",
+  photos: [],
   position: null,
 };
 
-export function DemandeSheet({ open, onClose, profil, initialType = "depannage", onSubmit }) {
+export function DemandeSheet({
+  open,
+  onClose,
+  profil,
+  initialType = "depannage",
+  onSubmit,
+  uploadPhoto,
+}) {
   const [type, setType] = useState(initialType);
   const [form, setForm] = useState(FORM_VIDE);
   const [envoi, setEnvoi] = useState(false);
   const [erreur, setErreur] = useState("");
   const [geo, setGeo] = useState("");
   const [rechercheGeo, setRechercheGeo] = useState(false);
+  const [photoEnvoi, setPhotoEnvoi] = useState(false);
+  const [photoErreur, setPhotoErreur] = useState("");
 
   useEffect(() => {
     if (!open) return;
@@ -403,7 +452,37 @@ export function DemandeSheet({ open, onClose, profil, initialType = "depannage",
     setErreur("");
     setGeo("");
     setEnvoi(false);
+    setPhotoEnvoi(false);
+    setPhotoErreur("");
   }, [open, initialType, profil?.ville, profil?.phone]);
+
+  const ajouterPhotos = async (e) => {
+    const fichiers = Array.from(e.target.files || []);
+    if (e.target) e.target.value = "";
+    if (fichiers.length === 0 || !uploadPhoto) return;
+    if (form.photos.length + fichiers.length > 3) {
+      setPhotoErreur("Maximum 3 photos par demande.");
+      return;
+    }
+    setPhotoEnvoi(true);
+    setPhotoErreur("");
+    try {
+      for (const fichier of fichiers) {
+        const url = await uploadPhoto(fichier);
+        setForm((f) =>
+          f.photos.length >= 3 ? f : { ...f, photos: [...f.photos, url] }
+        );
+      }
+    } catch {
+      setPhotoErreur("Envoi de la photo impossible. Réessayez.");
+    } finally {
+      setPhotoEnvoi(false);
+    }
+  };
+
+  const retirerPhoto = (index) => {
+    setForm((f) => ({ ...f, photos: f.photos.filter((_, i) => i !== index) }));
+  };
 
   const localiser = () => {
     if (!navigator.geolocation) {
@@ -450,6 +529,8 @@ export function DemandeSheet({ open, onClose, profil, initialType = "depannage",
         ville: form.ville.trim(),
         quartier: form.quartier.trim(),
         phone: form.phone.trim(),
+        budget: Number(String(form.budget).replace(/\D/g, "")) || 0,
+        photos: form.photos,
         position: form.position,
       });
       onClose();
@@ -545,6 +626,108 @@ export function DemandeSheet({ open, onClose, profil, initialType = "depannage",
           inputStyle={{ minHeight: 92 }}
         />
 
+        {uploadPhoto && (
+          <div style={{ marginTop: 12 }}>
+            <div
+              style={{
+                ...T.label,
+                color: C.muted,
+                marginBottom: 7,
+              }}
+            >
+              Photos (facultatif, 3 max)
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {form.photos.map((url, i) => (
+                <div
+                  key={`${url}-${i}`}
+                  style={{ position: "relative", width: 78, height: 78 }}
+                >
+                  <img
+                    src={url}
+                    alt={`Photo ${i + 1} de la demande`}
+                    style={{
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "cover",
+                      borderRadius: R.md,
+                      border: `1px solid ${C.border}`,
+                      display: "block",
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => retirerPhoto(i)}
+                    aria-label="Retirer la photo"
+                    className="eb-btn"
+                    style={{
+                      position: "absolute",
+                      top: -6,
+                      right: -6,
+                      width: 22,
+                      height: 22,
+                      borderRadius: "50%",
+                      background: C.surface,
+                      border: `1px solid ${C.border}`,
+                      color: C.danger,
+                      display: "grid",
+                      placeItems: "center",
+                      cursor: "pointer",
+                      padding: 0,
+                    }}
+                  >
+                    <XCircle size={15} />
+                  </button>
+                </div>
+              ))}
+              {form.photos.length < 3 && (
+                <label
+                  className="eb-btn"
+                  style={{
+                    width: 78,
+                    height: 78,
+                    borderRadius: R.md,
+                    border: `1px dashed ${C.borderStrong}`,
+                    background: C.bg,
+                    color: photoEnvoi ? C.accent : C.faint,
+                    display: "grid",
+                    placeItems: "center",
+                    gap: 3,
+                    cursor: photoEnvoi ? "wait" : "pointer",
+                    textAlign: "center",
+                    ...T.caption,
+                    fontSize: 10,
+                  }}
+                >
+                  {photoEnvoi ? (
+                    <Loader2 size={18} className="eb-spin" />
+                  ) : (
+                    <ImagePlus size={18} />
+                  )}
+                  {photoEnvoi ? "Envoi…" : "Ajouter"}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    disabled={photoEnvoi}
+                    onChange={ajouterPhotos}
+                    style={{ display: "none" }}
+                  />
+                </label>
+              )}
+            </div>
+            <div style={{ ...T.caption, color: C.faint, marginTop: 6 }}>
+              Une photo du tableau, du compteur ou de la prise aide
+              l'électricien à préparer son intervention.
+            </div>
+            {photoErreur && (
+              <div style={{ ...T.caption, color: C.danger, marginTop: 4 }}>
+                {photoErreur}
+              </div>
+            )}
+          </div>
+        )}
+
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 12 }}>
           <Select
             label="Ville"
@@ -576,6 +759,21 @@ export function DemandeSheet({ open, onClose, profil, initialType = "depannage",
           placeholder="+226 70 00 00 00"
           value={form.phone}
           onChange={(e) => setForm({ ...form, phone: e.target.value })}
+          style={{ marginTop: 12 }}
+          inputStyle={{ height: 44 }}
+        />
+
+        <Field
+          label="Budget indicatif (FCFA, facultatif)"
+          type="number"
+          inputMode="numeric"
+          min="0"
+          max="10000000"
+          step="500"
+          placeholder="Ex. 15000"
+          value={form.budget}
+          onChange={(e) => setForm({ ...form, budget: e.target.value })}
+          hint="Aide les électriciens à proposer un prix adapté."
           style={{ marginTop: 12 }}
           inputStyle={{ height: 44 }}
         />
@@ -650,6 +848,7 @@ export function DemandesClient({
   profil,
   onCancel,
   onTerminer,
+  onNoter,
   onMessage,
   onOpenProfile,
   onNew,
@@ -733,10 +932,12 @@ export function DemandesClient({
               <p style={{ ...T.small, color: C.textSoft, margin: "0 0 7px" }}>
                 {d.description}
               </p>
+              <PhotosDemande photos={d.photos} />
               <div
                 style={{
                   display: "flex",
                   alignItems: "center",
+                  flexWrap: "wrap",
                   gap: 6,
                   ...T.caption,
                   color: C.faint,
@@ -744,6 +945,11 @@ export function DemandesClient({
               >
                 <MapPin size={12} />
                 {[d.quartier, d.ville].filter(Boolean).join(", ")}
+                {formatFCFA(d.budget) && (
+                  <Badge tone="neutral" style={{ marginLeft: "auto" }}>
+                    {formatFCFA(d.budget)}
+                  </Badge>
+                )}
               </div>
 
               {electricien && d.statut !== "annulee" && (
@@ -827,6 +1033,21 @@ export function DemandesClient({
                   </Button>
                 </div>
               )}
+              {d.statut === "terminee" &&
+                electricien &&
+                !d.avisClient && (
+                  <div style={{ display: "flex", gap: 8, marginTop: 11 }}>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      full
+                      icon={<Star size={14} />}
+                      onClick={() => onNoter?.(d)}
+                    >
+                      Noter l'électricien
+                    </Button>
+                  </div>
+                )}
             </Card>
           );
         })
@@ -924,9 +1145,15 @@ export function InterventionsElectricien({
               <p style={{ ...T.small, color: C.textSoft, margin: "0 0 7px" }}>
                 {d.description}
               </p>
-              <div style={{ ...T.caption, color: C.faint, display: "flex", gap: 6, alignItems: "center" }}>
+              <PhotosDemande photos={d.photos} />
+              <div style={{ ...T.caption, color: C.faint, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                 <MapPin size={12} />
                 {[d.quartier, d.ville].filter(Boolean).join(", ")}
+                {formatFCFA(d.budget) && (
+                  <Badge tone="neutral" style={{ marginLeft: "auto" }}>
+                    {formatFCFA(d.budget)}
+                  </Badge>
+                )}
               </div>
               <Button
                 variant="success"
@@ -984,21 +1211,60 @@ export function InterventionsElectricien({
             <p style={{ ...T.small, color: C.textSoft, margin: "0 0 8px" }}>
               {d.description}
             </p>
+            <PhotosDemande photos={d.photos} />
+            {formatFCFA(d.budget) && (
+              <Badge tone="neutral" style={{ marginBottom: 8 }}>
+                Budget : {formatFCFA(d.budget)}
+              </Badge>
+            )}
             {d.clientPhone && (
-              <a
-                href={`tel:${d.clientPhone}`}
+              <div
                 style={{
                   display: "flex",
                   alignItems: "center",
-                  gap: 6,
-                  ...T.caption,
-                  color: C.success,
-                  textDecoration: "none",
+                  gap: 10,
                   marginBottom: 8,
+                  flexWrap: "wrap",
                 }}
               >
-                <Phone size={13} /> {d.clientPhone}
-              </a>
+                <a
+                  href={`tel:${d.clientPhone}`}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    ...T.caption,
+                    color: C.success,
+                    textDecoration: "none",
+                  }}
+                >
+                  <Phone size={13} /> {d.clientPhone}
+                </a>
+                {lienWhatsApp(
+                  d.clientPhone,
+                  `Bonjour ${d.clientName || ""}, je suis votre électricien ElecBurkina pour votre demande.`
+                ) && (
+                  <a
+                    href={lienWhatsApp(
+                      d.clientPhone,
+                      `Bonjour ${d.clientName || ""}, je suis votre électricien ElecBurkina pour votre demande.`
+                    )}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 6,
+                      ...T.caption,
+                      color: C.success,
+                      textDecoration: "none",
+                      fontWeight: 700,
+                    }}
+                  >
+                    <MessageCircle size={13} /> WhatsApp
+                  </a>
+                )}
+              </div>
             )}
             <div style={{ display: "flex", gap: 8 }}>
               <Button

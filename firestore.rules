@@ -334,6 +334,21 @@ service cloud.firestore {
         && request.resource.data.statut == 'ouverte'
         && request.resource.data.assignedTo == ''
         && request.resource.data.assignedToName == ''
+        && (
+          !('photos' in request.resource.data)
+          || (
+            request.resource.data.photos is list
+            && request.resource.data.photos.size() <= 3
+          )
+        )
+        && (
+          !('budget' in request.resource.data)
+          || (
+            request.resource.data.budget is int
+            && request.resource.data.budget >= 0
+            && request.resource.data.budget <= 10000000
+          )
+        )
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time;
 
@@ -355,6 +370,18 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys()
                .hasOnly(['statut', 'updatedAt'])
           && request.resource.data.statut == 'terminee'
+        )
+        || (
+          // Le client note l'intervention terminée (une seule fois).
+          isSelf(resource.data.clientId)
+          && resource.data.statut == 'terminee'
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['avisClient', 'avisNote', 'updatedAt'])
+          && request.resource.data.avisClient == true
+          && request.resource.data.avisNote is int
+          && request.resource.data.avisNote >= 1
+          && request.resource.data.avisNote <= 5
+          && request.resource.data.updatedAt == request.time
         )
         || (
           // Un électricien approuvé accepte une demande ouverte.

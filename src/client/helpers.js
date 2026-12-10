@@ -236,6 +236,41 @@ export function formatDistance(km) {
 }
 
 /**
+ * Affiche un montant en francs CFA (séparateur d'espace).
+ * Renvoie une chaîne vide si le montant est absent ou nul.
+ */
+export function formatFCFA(montant) {
+  const valeur = Number(montant);
+  if (!Number.isFinite(valeur) || valeur <= 0) return "";
+  return `${valeur.toLocaleString("fr-FR").replace(/\u202f|\u00a0/g, " ")} FCFA`;
+}
+
+/**
+ * Numéro au format international (utilisé par WhatsApp). Les numéros
+ * burkinabè saisis à 8 chiffres sont préfixés par l'indicatif 226.
+ */
+export function telephoneInternational(telephone = "") {
+  let chiffres = String(telephone).replace(/\D/g, "");
+  if (!chiffres) return "";
+  // « 00226… » (préfixe international) → « 226… ».
+  if (chiffres.startsWith("00")) chiffres = chiffres.slice(2);
+  if (chiffres.startsWith("226") && chiffres.length >= 11) return chiffres;
+  if (chiffres.length === 8) return `226${chiffres}`;
+  return chiffres.length >= 8 ? chiffres : "";
+}
+
+/**
+ * Lien « wa.me » pour ouvrir une discussion WhatsApp, avec un message
+ * pré-rempli facultatif.
+ */
+export function lienWhatsApp(telephone, texte = "") {
+  const numero = telephoneInternational(telephone);
+  if (!numero) return "";
+  const message = texte ? `?text=${encodeURIComponent(texte)}` : "";
+  return `https://wa.me/${numero}${message}`;
+}
+
+/**
  * Classe les électriciens pour un client : mêmes ville d'abord, puis les
  * disponibles en ligne, les vérifiés et enfin la distance.
  */
