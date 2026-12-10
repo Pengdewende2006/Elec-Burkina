@@ -20,8 +20,17 @@ const VERSION_DOC = doc(db, "appConfig", "version");
 const OTA_KEY = "eb_ota_version";
 
 // Dernière erreur rencontrée pendant une mise à jour à chaud (affichée
-// dans l'espace administrateur pour faciliter le diagnostic).
+// dans l'espace administrateur pour faciliter le diagnostic). Stockée avec
+// sa date pour ne plus afficher une vieille erreur déjà résolue.
 const OTA_ERREUR_KEY = "eb_ota_erreur";
+
+const attendre = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Version de paquet web active (ex. « 1.0.58 » -> 58).
+function versionPaquet(bundle) {
+  const match = /(\d+)$/.exec(String(bundle?.version || ""));
+  return match ? Number(match[1]) : 0;
+}
 
 // Première APK qui embarque le module de mise à jour à chaud. En dessous,
 // il faut encore passer par une installation manuelle.
@@ -156,11 +165,22 @@ export async function checkBundleUpdate(onProgress) {
   const minimum = Number(data.minNativeCode) || 0;
   if (minimum && codeNatif < minimum) return null;
 
-  const actuelle = Math.max(
-    Number(localStorage.getItem(OTA_KEY)) || 0,
-    codeNatif
-  );
-  if (cible <= actuelle) return null;
+  // Contenu réellement actif : le paquet installé par Capgo prime sur la
+  // valeur mémorisée (utile si Android est revenu à la version précédente
+  // après un plantage).
+  let actuelle = Math.max(Number(localStorage.getItem(OTA_KEY)) || 0, codeNatif);
+  try {
+    const enCours = (await CapacitorUpdater.current()).bundle;
+    actuelle = Math.max(actuelle, versionPaquet(enCours));
+  } catch (e) {
+    // Plugin indisponible : on garde la valeur mémorisée.
+  }
+  if (cible <= actuelle) {
+    // Le téléphone exécute déjà le dernier contenu : une éventuelle erreur
+    // précédente n'a plus lieu d'être affichée.
+    effacerErreurOta();
+    return null;
+  }
 
   let listener = null;
   try {
@@ -176,23 +196,38 @@ export async function checkBundleUpdate(onProgress) {
     // Pas de progression disponible : la mise à jour continue quand même.
   }
 
+  // GitHub peut renvoyer une erreur passagère juste après la publication
+  // d'une release (propagation du CDN, réseau mobile instable). On réessaie
+  // trois fois avant d'abandonner et d'afficher l'APK.
+  const ESSAIS = 3;
   try {
-    const bundle = await CapacitorUpdater.download({
-      url: String(data.bundleUrl),
-      version: `1.0.${cible}`,
-    });
-    onProgress?.(100);
-    // Mémorisé avant `set` : `set` détruit le contexte JavaScript.
-    localStorage.setItem(OTA_KEY, String(cible));
-    localStorage.removeItem(OTA_ERREUR_KEY);
-    // `set` active le paquet et relance l'interface immédiatement.
-    await CapacitorUpdater.set({ id: bundle.id });
-    return bundle;
-  } catch (e) {
-    console.log("checkBundleUpdate:", e);
-    enregistrerErreurOta(
-      e?.message || e?.errorMessage || "Téléchargement du paquet impossible"
-    );
+    for (let essai = 1; essai <= ESSAIS; essai += 1) {
+      try {
+        const bundle = await CapacitorUpdater.download({
+          url: String(data.bundleUrl),
+          version: `1.0.${cible}`,
+        });
+        onProgress?.(100);
+        // Mémorisé avant `set` : `set` détruit le contexte JavaScript.
+        localStorage.setItem(OTA_KEY, String(cible));
+        effacerErreurOta();
+        // `set` active le paquet et relance l'interface immédiatement.
+        await CapacitorUpdater.set({ id: bundle.id });
+        return bundle;
+      } catch (e) {
+        console.log(`checkBundleUpdate (essai ${essai}/${ESSAIS}):`, e);
+        if (essai === ESSAIS) {
+          const message =
+            e?.message ||
+            e?.errorMessage ||
+            "Téléchargement du paquet impossible";
+          enregistrerErreurOta(`${message} (${ESSAIS} tentatives)`);
+          return null;
+        }
+        // Laisse passer un court instant avant de relancer le téléchargement.
+        await attendre(essai * 2000);
+      }
+    }
     return null;
   } finally {
     try {
@@ -205,7 +240,18 @@ export async function checkBundleUpdate(onProgress) {
 
 function enregistrerErreurOta(message) {
   try {
-    localStorage.setItem(OTA_ERREUR_KEY, String(message).slice(0, 300));
+    localStorage.setItem(
+      OTA_ERREUR_KEY,
+      JSON.stringify({ message: String(message).slice(0, 300), at: Date.now() })
+    );
+  } catch (e) {
+    // localStorage indisponible : rien à faire.
+  }
+}
+
+function effacerErreurOta() {
+  try {
+    localStorage.removeItem(OTA_ERREUR_KEY);
   } catch (e) {
     // localStorage indisponible : rien à faire.
   }
@@ -244,10 +290,36 @@ export async function diagnosticMiseAJour() {
   }
 
   let derniereErreur = "";
+  let derniereErreurAt = 0;
   try {
-    derniereErreur = localStorage.getItem(OTA_ERREUR_KEY) || "";
+    const brut = localStorage.getItem(OTA_ERREUR_KEY) || "";
+    if (brut) {
+      try {
+        const objet = JSON.parse(brut);
+        derniereErreur = String(objet?.message || "");
+        derniereErreurAt = Number(objet?.at) || 0;
+      } catch (e) {
+        // Ancien format : texte brut.
+        derniereErreur = brut;
+      }
+    }
   } catch (e) {
     // localStorage indisponible.
+  }
+
+  const actuelle = Math.max(
+    versionPaquet(bundle),
+    Number(localStorage.getItem(OTA_KEY)) || 0,
+    native?.code || 0
+  );
+  const cible = Number(publie?.bundleVersion) || 0;
+  const enRetard = cible > actuelle;
+
+  // Une erreur datant d'une tentative déjà dépassée n'a plus d'intérêt :
+  // on ne la montre que si le téléphone n'a pas encore le dernier contenu.
+  if (!enRetard) {
+    derniereErreur = "";
+    derniereErreurAt = 0;
   }
 
   return {
@@ -256,8 +328,12 @@ export async function diagnosticMiseAJour() {
     plugin,
     moduleAbsent,
     publie,
+    actuelle,
+    cible,
+    enRetard,
     otaSupporte: otaSupporte(native?.code),
     derniereErreur,
+    derniereErreurAt,
   };
 }
 

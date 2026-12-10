@@ -77,6 +77,12 @@ Si un paquet web ne démarre pas, le module de mise à jour revient tout seul
 à la version précédente au lancement suivant (`notifyAppReady` dans
 `src/index.js`).
 
+Le téléchargement est retenté automatiquement trois fois (réseau mobile ou
+propagation GitHub juste après la publication). Le bloc **Sur ce téléphone**
+(Admin → Mise à jour) affiche la version active, la version publiée et, si
+le téléphone est en retard, un bouton *Réessayer la mise à jour*. Une erreur
+déjà résolue n'est plus affichée.
+
 ## Tests des règles Firestore
 
 Les règles de sécurité de `firestore.rules` sont vérifiées automatiquement

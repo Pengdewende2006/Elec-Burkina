@@ -5876,6 +5876,8 @@ function BarreMiseAJour({ percent = 0 }) {
 
 function BlocDiagnostic() {
   const [diag, setDiag] = useState(null);
+  const [rafraichir, setRafraichir] = useState(0);
+  const [nouvelEssai, setNouvelEssai] = useState(false);
 
   useEffect(() => {
     let vivant = true;
@@ -5887,7 +5889,7 @@ function BlocDiagnostic() {
     return () => {
       vivant = false;
     };
-  }, []);
+  }, [rafraichir]);
 
   if (!diag) return null;
 
@@ -5909,7 +5911,27 @@ function BlocDiagnostic() {
           ? `active${diag.plugin ? ` (module ${diag.plugin})` : ""}`
           : "APK à installer une fois",
     ],
+    [
+      "État",
+      diag.publie
+        ? diag.enRetard
+          ? "mise à jour à télécharger"
+          : "à jour"
+        : "hors ligne",
+    ],
   ];
+
+  const reessayer = async () => {
+    setNouvelEssai(true);
+    try {
+      // Un succès relance l'interface avec le nouveau paquet ; en cas
+      // d'échec, on relit simplement le diagnostic (nouvelle erreur datée).
+      await checkBundleUpdate();
+    } finally {
+      setNouvelEssai(false);
+      setRafraichir((n) => n + 1);
+    }
+  };
 
   return (
     <div
@@ -5948,8 +5970,25 @@ function BlocDiagnostic() {
       )}
       {diag.derniereErreur && (
         <div style={{ ...T.caption, color: C.danger, marginTop: 6 }}>
-          Dernière erreur : {diag.derniereErreur}
+          Dernière erreur
+          {diag.derniereErreurAt
+            ? ` (${timeAgo(new Date(diag.derniereErreurAt))})`
+            : ""}{" "}
+          : {diag.derniereErreur}
         </div>
+      )}
+      {diag.enRetard && diag.otaSupporte && (
+        <Button
+          variant="outline"
+          size="sm"
+          full
+          loading={nouvelEssai}
+          icon={<RefreshCw size={14} />}
+          onClick={reessayer}
+          style={{ marginTop: 8 }}
+        >
+          Réessayer la mise à jour
+        </Button>
       )}
     </div>
   );
