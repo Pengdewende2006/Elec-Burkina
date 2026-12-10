@@ -9,6 +9,23 @@ Application pour électricien
 - **Responsables** : l'administrateur peut nommer un membre responsable avec un
   titre et une liste de travaux précis. Le rôle et les travaux sont visibles sur
   son profil.
+- **Espace responsable** : les membres nommés disposent d'un onglet dédié qui
+  n'ouvre que les outils correspondant à leurs travaux :
+  - *Modération du fil* : file des signalements (traiter / classer sans suite) ;
+  - *Validation des profils* : inscriptions, modifications de profil et
+    dossiers de vérification ;
+  - *Gestion des missions* : suivi des demandes d'intervention ;
+  - *Support aux membres* : annuaire et message direct ;
+  - *Animation du réseau* : répartition des membres par ville ;
+  - *Publication des mises à jour* : publication du paquet web préparé par
+    GitHub.
+- **Signalements** : chaque membre peut signaler une publication, un profil ou
+  une demande depuis un bouton discret. Les signalements sont stockés dans
+  `signalements/{id}` et examinés par les responsables de la modération.
+- **Vérification guidée** : un électricien remplit un dossier en 4 étapes
+  (identité, diplôme, expérience, engagement) dans `verifications/{uid}`. Un
+  responsable attribue ensuite un niveau de confiance (1 identité, 2
+  professionnel, 3 partenaire), affiché comme badge sur le profil.
 - **Badge vérifié** : l'administrateur peut vérifier un membre.
 - **Candidatures aux missions** : chaque mission accepte des candidatures
   (`posts/{postId}/candidatures`) ; l'auteur et l'administrateur voient la liste.

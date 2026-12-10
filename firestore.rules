@@ -15,6 +15,34 @@ service cloud.firestore {
       return signedIn() && request.auth.uid == uid;
     }
 
+    // Vrai si l'utilisateur connecté est responsable du travail indiqué.
+    // `responsable` est écrit uniquement par l'administrateur (voir plus bas).
+    function estResponsableDe(tache) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.keys()
+             .hasAny(['responsable'])
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.responsable.keys()
+             .hasAny(['taches'])
+        && tache in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.responsable.taches;
+    }
+
+    function peutModerer() {
+      return isAdmin() || estResponsableDe('Modération du fil');
+    }
+
+    function peutValiderProfils() {
+      return isAdmin() || estResponsableDe('Validation des profils');
+    }
+
+    function peutGererMissions() {
+      return isAdmin() || estResponsableDe('Gestion des missions');
+    }
+
+    function peutPublier() {
+      return isAdmin() || estResponsableDe('Publication des mises à jour');
+    }
+
     // ---------------------------------------------------------------
     // Configuration de l'application (version publiée)
     // Lecture publique : la vérification de mise à jour se fait avant
@@ -22,7 +50,7 @@ service cloud.firestore {
     // ---------------------------------------------------------------
     match /appConfig/{docId} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow write: if peutPublier();
     }
 
     // ---------------------------------------------------------------
@@ -145,6 +173,31 @@ service cloud.firestore {
             && request.resource.data.specialite.size() <= 80
           )
         )
+      ) || (
+        // Responsable chargé de la validation : approuver les inscriptions,
+        // valider les modifications de profil, sans jamais toucher aux rôles,
+        // aux responsabilités ni aux badges, et jamais au compte admin.
+        peutValiderProfils()
+        && resource.data.role != 'admin'
+        && !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny([
+               'email', 'createdAt', 'role', 'responsable', 'verified',
+               'verificationNiveau', 'verificationStatut',
+               'verificationPar', 'verificationAt'
+             ])
+      ) || (
+        // Niveau de confiance attribué après la vérification guidée.
+        peutValiderProfils()
+        && resource.data.role != 'admin'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly([
+               'verificationNiveau', 'verificationStatut',
+               'verificationPar', 'verificationAt'
+             ])
+        && request.resource.data.verificationNiveau is int
+        && request.resource.data.verificationNiveau >= 0
+        && request.resource.data.verificationNiveau <= 3
+        && request.resource.data.verificationStatut in ['validee', 'refusee']
       ) || (
         isAdmin()
         && !request.resource.data.diff(resource.data).affectedKeys()
@@ -294,6 +347,7 @@ service cloud.firestore {
     match /demandes/{demandeId} {
       allow read: if signedIn() && (
         isAdmin()
+        || peutGererMissions()
         || resource.data.clientId == request.auth.uid
         || resource.data.assignedTo == request.auth.uid
         || (
@@ -484,6 +538,147 @@ service cloud.firestore {
              .hasAny(['updatedAt'])
           || request.resource.data.updatedAt == request.time
         );
+    }
+
+    // ---------------------------------------------------------------
+    // Signalements : tout membre peut signaler un contenu. La file est
+    // réservée à l'administrateur et aux responsables de la modération.
+    // ---------------------------------------------------------------
+    match /signalements/{signalementId} {
+      allow read: if signedIn()
+        && (peutModerer() || resource.data.auteurId == request.auth.uid);
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'cibleType', 'cibleId', 'cibleNom', 'cibleAuteur', 'motif',
+          'details', 'auteurId', 'auteurName', 'statut', 'createdAt'
+        ])
+        && request.resource.data.auteurId == request.auth.uid
+        && request.resource.data.auteurName is string
+        && request.resource.data.auteurName.size() <= 80
+        && request.resource.data.cibleType in ['post', 'profil', 'demande']
+        && request.resource.data.cibleId is string
+        && request.resource.data.cibleId.size() <= 120
+        && request.resource.data.cibleNom is string
+        && request.resource.data.cibleNom.size() <= 120
+        && request.resource.data.cibleAuteur is string
+        && request.resource.data.cibleAuteur.size() <= 120
+        && request.resource.data.motif in [
+          'Contenu trompeur', 'Harcèlement ou insulte',
+          'Arnaque ou demande suspecte', 'Faux profil',
+          'Contenu inapproprié', 'Autre'
+        ]
+        && request.resource.data.details is string
+        && request.resource.data.details.size() <= 500
+        && request.resource.data.statut == 'nouveau'
+        && request.resource.data.createdAt == request.time;
+
+      allow update: if peutModerer()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly([
+               'statut', 'traitePar', 'traiteParName', 'traiteAt'
+             ])
+        && request.resource.data.statut in ['traite', 'rejete']
+        && request.resource.data.traitePar == request.auth.uid
+        && request.resource.data.traiteParName is string
+        && request.resource.data.traiteParName.size() <= 80
+        && request.resource.data.traiteAt == request.time;
+
+      allow delete: if isAdmin();
+    }
+
+    // ---------------------------------------------------------------
+    // Vérification guidée : le membre dépose son dossier (identité,
+    // diplôme, expérience). Un responsable lui attribue un niveau de
+    // confiance (1 à 3) ou refuse le dossier.
+    // ---------------------------------------------------------------
+    match /verifications/{uid} {
+      allow read: if signedIn() && (isSelf(uid) || peutValiderProfils());
+
+      allow create: if isSelf(uid)
+        && request.resource.data.keys().hasOnly([
+          'uid', 'nom', 'role', 'ville', 'specialite', 'identite', 'diplome',
+          'experience', 'engagement', 'statut', 'niveau', 'motifRefus',
+          'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.uid == uid
+        && request.resource.data.nom is string
+        && request.resource.data.nom.size() <= 80
+        && request.resource.data.role in ['electricien', 'client', 'admin']
+        && request.resource.data.ville is string
+        && request.resource.data.ville.size() <= 80
+        && request.resource.data.specialite is string
+        && request.resource.data.specialite.size() <= 80
+        && request.resource.data.identite is map
+        && request.resource.data.identite.keys()
+             .hasOnly(['typePiece', 'numeroPiece', 'photoUrl'])
+        && request.resource.data.identite.typePiece is string
+        && request.resource.data.identite.typePiece.size() <= 40
+        && request.resource.data.identite.numeroPiece is string
+        && request.resource.data.identite.numeroPiece.size() >= 4
+        && request.resource.data.identite.numeroPiece.size() <= 60
+        && request.resource.data.identite.photoUrl is string
+        && request.resource.data.identite.photoUrl.size() <= 500
+        && request.resource.data.diplome is map
+        && request.resource.data.diplome.keys()
+             .hasOnly(['intitule', 'etablissement', 'annee', 'photoUrl'])
+        && request.resource.data.diplome.intitule is string
+        && request.resource.data.diplome.intitule.size() <= 120
+        && request.resource.data.diplome.etablissement is string
+        && request.resource.data.diplome.etablissement.size() <= 120
+        && request.resource.data.diplome.annee is int
+        && request.resource.data.diplome.annee >= 0
+        && request.resource.data.diplome.annee <= 2100
+        && request.resource.data.diplome.photoUrl is string
+        && request.resource.data.diplome.photoUrl.size() <= 500
+        && request.resource.data.experience is map
+        && request.resource.data.experience.keys()
+             .hasOnly(['annees', 'references', 'zones'])
+        && request.resource.data.experience.annees is int
+        && request.resource.data.experience.annees >= 0
+        && request.resource.data.experience.annees <= 60
+        && request.resource.data.experience.references is string
+        && request.resource.data.experience.references.size() <= 500
+        && request.resource.data.experience.zones is string
+        && request.resource.data.experience.zones.size() <= 200
+        && request.resource.data.engagement == true
+        && request.resource.data.statut == 'soumise'
+        && request.resource.data.niveau == 0
+        && request.resource.data.motifRefus is string
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if (
+        // Le membre complète et renvoie son dossier après un refus, ou met à
+        // jour un dossier déjà validé (le niveau sera réexaminé).
+        isSelf(uid)
+        && resource.data.statut in ['refusee', 'validee']
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly([
+               'nom', 'ville', 'specialite', 'identite', 'diplome',
+               'experience', 'engagement', 'statut', 'niveau',
+               'motifRefus', 'updatedAt'
+             ])
+        && request.resource.data.statut == 'soumise'
+        && request.resource.data.niveau == 0
+        && request.resource.data.updatedAt == request.time
+      ) || (
+        // Le responsable attribue un niveau ou refuse le dossier.
+        peutValiderProfils()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly([
+               'statut', 'niveau', 'validePar', 'valideParName', 'valideAt',
+               'motifRefus'
+             ])
+        && request.resource.data.statut in ['validee', 'refusee']
+        && request.resource.data.niveau is int
+        && request.resource.data.niveau >= 0
+        && request.resource.data.niveau <= 3
+        && request.resource.data.validePar == request.auth.uid
+        && request.resource.data.valideAt == request.time
+      );
+
+      allow delete: if isAdmin();
     }
 
     // ---------------------------------------------------------------

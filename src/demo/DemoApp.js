@@ -9,6 +9,14 @@ import {
   Info,
   MessageCircle,
   X,
+  ShieldCheck,
+  ShieldAlert,
+  Award,
+  CheckCircle2,
+  XCircle,
+  RefreshCw,
+  Flag,
+  FileCheck,
 } from "lucide-react";
 import { C, T, R, S as LAYOUT } from "../theme";
 import {
@@ -273,6 +281,348 @@ const VISITES_DEMO = (() => {
   });
 })();
 
+/* Aperçu statique de l'espace responsable (lot 2). */
+function DemoResponsable({ onNotifier }) {
+  const taches = [
+    "Modération du fil",
+    "Validation des profils",
+    "Support aux membres",
+    "Publication des mises à jour",
+  ];
+  const signalements = [
+    {
+      id: "s1",
+      motif: "Contenu trompeur",
+      cibleType: "post",
+      cibleNom: "Issa Ouédraogo · Devis 15 000 FCFA",
+      details: "Le tarif annoncé ne correspond pas au devis final.",
+      auteurName: "Awa Ouédraogo",
+      createdAt: ilYa(25),
+    },
+  ];
+  const verifications = [
+    {
+      uid: "e2",
+      nom: "Aminata Sawadogo",
+      ville: "Ouagadougou",
+      specialite: "Installation solaire",
+      identite: { typePiece: "CNIB", numeroPiece: "B1234567" },
+      diplome: { intitule: "Électricité bâtiment", annee: 2019 },
+      experience: {
+        annees: 6,
+        zones: "Ouagadougou, Koudougou",
+        references: "Villa 4 pièces — M. Kaboré",
+      },
+      soumisAt: ilYa(120),
+    },
+  ];
+  const inscriptions = [
+    {
+      id: "e9",
+      name: "Paul Compaoré",
+      ville: "Bobo-Dioulasso",
+      specialite: "Dépannage",
+    },
+  ];
+
+  return (
+    <div
+      className="eb-fade"
+      style={{ padding: "16px 14px 0", paddingBottom: 96 }}
+    >
+      <SectionTitle
+        action={
+          <Badge tone="accent" icon={<ShieldCheck size={11} />}>
+            {taches.length} outils
+          </Badge>
+        }
+      >
+        Espace responsable
+      </SectionTitle>
+
+      <div
+        style={{
+          padding: 16,
+          marginBottom: 14,
+          borderRadius: R.lg,
+          background:
+            "radial-gradient(120% 140% at 100% 0%, rgba(245,158,11,0.18), transparent 55%), linear-gradient(160deg, #12203a 0%, #0e1728 100%)",
+          border: `1px solid ${C.borderStrong}`,
+        }}
+      >
+        <div style={{ ...T.overline, color: C.accent }}>
+          Tes responsabilités
+        </div>
+        <h2 style={{ ...T.h2, margin: "5px 0 6px" }}>Responsable régional</h2>
+        <p style={{ ...T.small, color: C.muted, margin: "0 0 10px" }}>
+          Les outils ci-dessous correspondent aux travaux confiés par
+          l'administrateur. Chaque action est notifiée aux membres concernés.
+        </p>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+          {taches.map((t) => (
+            <span
+              key={t}
+              style={{
+                ...T.caption,
+                color: C.textSoft,
+                background: "rgba(255,255,255,0.05)",
+                border: `1px solid ${C.border}`,
+                borderRadius: R.pill,
+                padding: "3px 9px",
+              }}
+            >
+              {t}
+            </span>
+          ))}
+        </div>
+      </div>
+
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "1fr 1fr",
+          gap: 10,
+          marginBottom: 18,
+        }}
+      >
+        {[
+          { value: 1, label: "Signalements", color: C.danger, icon: ShieldAlert },
+          { value: 1, label: "Vérifications", color: C.success, icon: Award },
+          { value: 3, label: "Demandes ouvertes", color: C.accent, icon: ClipboardList },
+          { value: 12, label: "Membres actifs", color: C.info, icon: Users },
+        ].map(({ value, label, color, icon: Icon }) => (
+          <div
+            key={label}
+            style={{
+              padding: 13,
+              borderRadius: R.lg,
+              background: C.surface,
+              border: `1px solid ${C.border}`,
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                marginBottom: 6,
+              }}
+            >
+              <span style={{ ...T.display, fontSize: 24, color }}>{value}</span>
+              <Icon size={14} style={{ color }} />
+            </div>
+            <div style={{ ...T.caption, color: C.muted }}>{label}</div>
+          </div>
+        ))}
+      </div>
+
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          marginBottom: 10,
+        }}
+      >
+        <span style={{ ...T.overline, color: C.muted }}>
+          Signalements à traiter
+        </span>
+        <Badge tone="danger">{signalements.length}</Badge>
+      </div>
+      {signalements.map((s) => (
+        <div
+          key={s.id}
+          style={{
+            padding: 14,
+            marginBottom: 8,
+            borderRadius: R.lg,
+            background: C.surface,
+            border: `1px solid ${C.border}`,
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+              marginBottom: 6,
+            }}
+          >
+            <Badge tone="danger" icon={<Flag size={11} />}>
+              {s.motif}
+            </Badge>
+            <span style={{ ...T.caption, color: C.faint }}>il y a 25 min</span>
+          </div>
+          <div style={{ ...T.smallStrong, color: C.text }}>
+            Publication · {s.cibleNom}
+          </div>
+          <p style={{ ...T.caption, color: C.muted, margin: "5px 0 0" }}>
+            « {s.details} »
+          </p>
+          <div style={{ ...T.caption, color: C.faint, marginTop: 6 }}>
+            Signalé par {s.auteurName}
+          </div>
+          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+            <Button
+              variant="success"
+              size="sm"
+              full
+              icon={<CheckCircle2 size={13} />}
+              onClick={() => onNotifier("Signalement traité (démo)")}
+            >
+              Traiter
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              full
+              icon={<XCircle size={13} />}
+              onClick={() => onNotifier("Signalement classé sans suite (démo)")}
+            >
+              Sans suite
+            </Button>
+          </div>
+        </div>
+      ))}
+
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          margin: "18px 0 10px",
+        }}
+      >
+        <span style={{ ...T.overline, color: C.muted }}>
+          Vérifications guidées
+        </span>
+        <Badge tone="accent">{verifications.length}</Badge>
+      </div>
+      {verifications.map((v) => (
+        <div
+          key={v.uid}
+          style={{
+            padding: 14,
+            marginBottom: 8,
+            borderRadius: R.lg,
+            background: C.surface,
+            border: `1px solid ${C.border}`,
+          }}
+        >
+          <div style={{ ...T.smallStrong, color: C.text }}>{v.nom}</div>
+          <div style={{ ...T.caption, color: C.muted, marginBottom: 4 }}>
+            {v.ville} · {v.specialite}
+          </div>
+          <div style={{ ...T.caption, color: C.textSoft }}>
+            <b style={{ color: C.faint }}>Identité : </b>
+            {v.identite.typePiece} · {v.identite.numeroPiece}
+          </div>
+          <div style={{ ...T.caption, color: C.textSoft }}>
+            <b style={{ color: C.faint }}>Diplôme : </b>
+            {v.diplome.intitule} ({v.diplome.annee})
+          </div>
+          <div style={{ ...T.caption, color: C.textSoft }}>
+            <b style={{ color: C.faint }}>Expérience : </b>
+            {v.experience.annees} ans · {v.experience.zones}
+          </div>
+          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+            <Button
+              variant="success"
+              size="sm"
+              full
+              icon={<Award size={13} />}
+              onClick={() => onNotifier("Niveau « Professionnel vérifié » attribué (démo)")}
+            >
+              Valider
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              full
+              icon={<XCircle size={13} />}
+              onClick={() => onNotifier("Vérification refusée (démo)")}
+            >
+              Refuser
+            </Button>
+          </div>
+        </div>
+      ))}
+
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          margin: "18px 0 10px",
+        }}
+      >
+        <span style={{ ...T.overline, color: C.muted }}>
+          Inscriptions à approuver
+        </span>
+        <Badge tone="danger">{inscriptions.length}</Badge>
+      </div>
+      {inscriptions.map((u) => (
+        <div
+          key={u.id}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            padding: 12,
+            marginBottom: 8,
+            borderRadius: R.lg,
+            background: C.surface,
+            border: `1px solid ${C.border}`,
+          }}
+        >
+          <Avatar name={u.name} size={36} />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ ...T.smallStrong, color: C.text }}>{u.name}</div>
+            <div style={{ ...T.caption, color: C.muted }}>
+              {u.ville} · {u.specialite}
+            </div>
+          </div>
+          <Button
+            size="sm"
+            onClick={() => onNotifier(`${u.name} approuvé (démo)`)}
+          >
+            Approuver
+          </Button>
+        </div>
+      ))}
+
+      <div style={{ ...T.overline, color: C.muted, margin: "18px 0 10px" }}>
+        Publication des mises à jour
+      </div>
+      <div
+        style={{
+          padding: 14,
+          borderRadius: R.lg,
+          background: C.surface,
+          border: `1px solid ${C.border}`,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <FileCheck size={15} style={{ color: C.success }} />
+          <span style={{ ...T.small, color: C.textSoft }}>
+            Version 1.0.57 prête · paquet web détecté
+          </span>
+        </div>
+        <Button
+          variant="success"
+          full
+          icon={<RefreshCw size={15} />}
+          onClick={() => onNotifier("Version publiée : mise à jour à chaud (démo)")}
+          style={{ marginTop: 10 }}
+        >
+          Publier cette version
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function Banniere({ onQuitter }) {
   return (
     <div
@@ -292,7 +642,8 @@ function Banniere({ onQuitter }) {
       <Info size={15} style={{ flexShrink: 0, marginTop: 1 }} />
       <span style={{ flex: 1 }}>
         <b>Mode démo local</b> — données fictives, aucune écriture dans Firebase.
-        Testez le parcours client, la carte et le tableau de bord.
+        Testez le parcours client, la carte, le tableau de bord et l'espace
+        responsable.
       </span>
       <button
         onClick={onQuitter}
@@ -321,7 +672,9 @@ export default function DemoApp() {
       : new URLSearchParams();
   const vueParam = params.get("vue");
   const [vue, setVue] = useState(
-    ["admin", "electricien"].includes(vueParam) ? vueParam : "client"
+    ["admin", "electricien", "responsable"].includes(vueParam)
+      ? vueParam
+      : "client"
   );
   const [onglet, setOnglet] = useState(params.get("onglet") || "accueil");
   const [demandes, setDemandes] = useState(DEMANDES_INITIALES);
@@ -471,7 +824,9 @@ export default function DemoApp() {
                   ? client.name
                   : vue === "electricien"
                     ? electricienDemo.name
-                    : "Admin"
+                    : vue === "responsable"
+                      ? "Issa Ouédraogo"
+                      : "Admin"
               }
               size={36}
               ring
@@ -482,14 +837,18 @@ export default function DemoApp() {
                   ? client.name
                   : vue === "electricien"
                     ? electricienDemo.name
-                    : "Administrateur"}
+                    : vue === "responsable"
+                      ? "Issa Ouédraogo"
+                      : "Administrateur"}
               </div>
               <div style={{ ...T.caption, color: C.faint }}>
                 {vue === "client"
                   ? "Espace client"
                   : vue === "electricien"
                     ? "Espace électricien"
-                    : "Pilotage"}
+                    : vue === "responsable"
+                      ? "Espace responsable"
+                      : "Pilotage"}
               </div>
             </div>
           </div>
@@ -499,8 +858,10 @@ export default function DemoApp() {
                 vue === "client"
                   ? "electricien"
                   : vue === "electricien"
-                    ? "admin"
-                    : "client";
+                    ? "responsable"
+                    : vue === "responsable"
+                      ? "admin"
+                      : "client";
               setVue(suivant);
               setOnglet(suivant === "electricien" ? "carte" : "accueil");
             }}
@@ -523,8 +884,10 @@ export default function DemoApp() {
             {vue === "client"
               ? "Vue électricien"
               : vue === "electricien"
-                ? "Vue admin"
-                : "Vue client"}
+                ? "Vue responsable"
+                : vue === "responsable"
+                  ? "Vue admin"
+                  : "Vue client"}
           </button>
         </header>
 
@@ -610,6 +973,9 @@ export default function DemoApp() {
               }
               onMessage={(p) => notifier(`Message à ${p.name} (démo)`)}
               onOpenProfile={(p) => notifier(`Profil de ${p.name} (démo)`)}
+              onSignaler={(c) =>
+                notifier(`Signalement « ${c.nom} » transmis (démo)`)
+              }
               onNew={() => ouvrirDemande("depannage")}
             />
           )}
@@ -681,6 +1047,8 @@ export default function DemoApp() {
             </div>
           )}
 
+          {vue === "responsable" && <DemoResponsable onNotifier={notifier} />}
+
           {vue === "admin" && (
             <DashboardPilotage
               users={utilisateursDemo}
@@ -694,7 +1062,7 @@ export default function DemoApp() {
           )}
         </main>
 
-        {vue !== "admin" ? (
+        {vue === "client" || vue === "electricien" ? (
           <nav
             style={{
               position: "fixed",

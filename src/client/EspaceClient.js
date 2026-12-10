@@ -17,6 +17,7 @@ import {
   ImagePlus,
   Loader2,
   Star,
+  Flag,
 } from "lucide-react";
 import { C, T, R, timeAgo } from "../theme";
 import {
@@ -52,6 +53,32 @@ function BadgeStatut({ statut }) {
 
 function IconeType({ type, size = 18 }) {
   return type === "depannage" ? <Zap size={size} /> : <Wrench size={size} />;
+}
+
+// Petit lien discret pour signaler une demande à la modération.
+function LienSignaler({ onClick }) {
+  if (!onClick) return null;
+  return (
+    <button
+      onClick={onClick}
+      className="eb-btn"
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 4,
+        padding: "3px 8px",
+        borderRadius: R.pill,
+        background: "transparent",
+        border: "1px solid transparent",
+        color: C.faint,
+        ...T.caption,
+        cursor: "pointer",
+        marginLeft: "auto",
+      }}
+    >
+      <Flag size={11} /> Signaler
+    </button>
+  );
 }
 
 // Vignettes des photos jointes à une demande (3 au maximum).
@@ -851,6 +878,7 @@ export function DemandesClient({
   onNoter,
   onMessage,
   onOpenProfile,
+  onSignaler,
   onNew,
 }) {
   return (
@@ -951,6 +979,24 @@ export function DemandesClient({
                   </Badge>
                 )}
               </div>
+
+              {onSignaler && d.statut !== "annulee" && (
+                <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                  <LienSignaler
+                    onClick={() =>
+                      onSignaler({
+                        type: "demande",
+                        id: d.id,
+                        nom: `${type.label} · ${(d.description || "").slice(
+                          0,
+                          45
+                        )}`,
+                        auteur: d.assignedTo || d.clientId || "",
+                      })
+                    }
+                  />
+                </div>
+              )}
 
               {electricien && d.statut !== "annulee" && (
                 <div
@@ -1066,6 +1112,7 @@ export function InterventionsElectricien({
   onAccepter,
   onTerminer,
   onMessage,
+  onSignaler,
 }) {
   const ouvertes = trierDemandes(
     demandes.filter((d) => d.statut === "ouverte"),
@@ -1155,6 +1202,22 @@ export function InterventionsElectricien({
                   </Badge>
                 )}
               </div>
+              {onSignaler && (
+                <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                  <LienSignaler
+                    onClick={() =>
+                      onSignaler({
+                        type: "demande",
+                        id: d.id,
+                        nom: `${TYPES_DEMANDE[d.type]?.label || "Demande"} · ${(
+                          d.description || ""
+                        ).slice(0, 45)}`,
+                        auteur: d.clientId || "",
+                      })
+                    }
+                  />
+                </div>
+              )}
               <Button
                 variant="success"
                 size="sm"

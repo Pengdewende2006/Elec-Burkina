@@ -98,6 +98,33 @@ beforeEach(async () => {
       fcmTokens: [],
       createdAt: new Date(),
     });
+    const responsable = (name, taches) => ({
+      name,
+      email: `${name.toLowerCase()}@test.com`,
+      approved: true,
+      role: "electricien",
+      ville: "Ouagadougou",
+      bio: "",
+      fcmTokens: [],
+      createdAt: new Date(),
+      responsable: { titre: "Responsable", taches },
+    });
+    await setDoc(
+      doc(db, "users", "modo"),
+      responsable("Modo", ["Modération du fil"])
+    );
+    await setDoc(
+      doc(db, "users", "valideur"),
+      responsable("Valideur", ["Validation des profils"])
+    );
+    await setDoc(
+      doc(db, "users", "editeur"),
+      responsable("Editeur", ["Publication des mises à jour"])
+    );
+    await setDoc(
+      doc(db, "users", "gestionnaire"),
+      responsable("Gestionnaire", ["Gestion des missions"])
+    );
     await setDoc(doc(db, "posts", "post1"), {
       userId: "alice",
       content: "Pose d'un tableau électrique",
@@ -1224,5 +1251,345 @@ test("une spécialité hors format est refusée", async () => {
     updateDoc(doc(dbFor("alice"), "users", "alice"), { specialite: 42 })
   );
 });
+
+/* ------------------------------ Signalements ------------------------------ */
+
+const signaler = (db, extra = {}) =>
+  addDoc(collection(db, "signalements"), {
+    cibleType: "post",
+    cibleId: "post1",
+    cibleNom: "Alice · Pose d'un tableau",
+    cibleAuteur: "alice",
+    motif: "Contenu trompeur",
+    details: "Le prix annoncé est faux.",
+    auteurId: "bob",
+    auteurName: "Bob",
+    statut: "nouveau",
+    createdAt: serverTimestamp(),
+    ...extra,
+  });
+
+test("un membre peut signaler une publication", async () => {
+  await assertSucceeds(signaler(dbFor("bob")));
+});
+
+test("un membre ne peut pas signaler au nom d'un autre", async () => {
+  await assertFails(signaler(dbFor("bob"), { auteurId: "alice" }));
+});
+
+test("un motif de signalement inconnu est refusé", async () => {
+  await assertFails(signaler(dbFor("bob"), { motif: "Motif inventé" }));
+});
+
+test("un signalement trop détaillé est refusé", async () => {
+  await assertFails(signaler(dbFor("bob"), { details: "x".repeat(501) }));
+});
+
+const seedSignalement = async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "signalements", "s1"), {
+      cibleType: "post",
+      cibleId: "post1",
+      cibleNom: "Alice · Pose d'un tableau",
+      cibleAuteur: "alice",
+      motif: "Contenu trompeur",
+      details: "",
+      auteurId: "bob",
+      auteurName: "Bob",
+      statut: "nouveau",
+      createdAt: new Date(),
+    });
+  });
+};
+
+test("l'auteur d'un signalement peut le relire", async () => {
+  await seedSignalement();
+  await assertSucceeds(getDoc(doc(dbFor("bob"), "signalements", "s1")));
+});
+
+test("un membre sans rôle de modération ne lit pas la file de signalements", async () => {
+  await seedSignalement();
+  await assertFails(getDoc(doc(dbFor("alice"), "signalements", "s1")));
+});
+
+test("le responsable de la modération lit les signalements", async () => {
+  await seedSignalement();
+  await assertSucceeds(getDoc(doc(dbFor("modo"), "signalements", "s1")));
+});
+
+test("le responsable de la modération traite un signalement", async () => {
+  await seedSignalement();
+  await assertSucceeds(
+    updateDoc(doc(dbFor("modo"), "signalements", "s1"), {
+      statut: "traite",
+      traitePar: "modo",
+      traiteParName: "Modo",
+      traiteAt: serverTimestamp(),
+    })
+  );
+});
+
+test("un membre ordinaire ne peut pas traiter un signalement", async () => {
+  await seedSignalement();
+  await assertFails(
+    updateDoc(doc(dbFor("bob"), "signalements", "s1"), {
+      statut: "traite",
+      traitePar: "bob",
+      traiteParName: "Bob",
+      traiteAt: serverTimestamp(),
+    })
+  );
+});
+
+/* ---------------------- Vérification guidée (confiance) ---------------------- */
+
+const dossierVerification = (extra = {}) => ({
+  uid: "alice",
+  nom: "Alice",
+  role: "electricien",
+  ville: "Ouagadougou",
+  specialite: "Dépannage",
+  identite: {
+    typePiece: "CNIB",
+    numeroPiece: "B1234567",
+    photoUrl: "",
+  },
+  diplome: {
+    intitule: "Électricité bâtiment",
+    etablissement: "CFPE",
+    annee: 2019,
+    photoUrl: "",
+  },
+  experience: {
+    annees: 6,
+    references: "Chantier villa 4 pièces",
+    zones: "Ouagadougou",
+  },
+  engagement: true,
+  statut: "soumise",
+  niveau: 0,
+  motifRefus: "",
+  createdAt: serverTimestamp(),
+  updatedAt: serverTimestamp(),
+  ...extra,
+});
+
+test("un électricien dépose son dossier de vérification", async () => {
+  await assertSucceeds(
+    setDoc(doc(dbFor("alice"), "verifications", "alice"), dossierVerification())
+  );
+});
+
+test("on ne peut pas déposer un dossier au nom d'un autre", async () => {
+  await assertFails(
+    setDoc(doc(dbFor("bob"), "verifications", "alice"), dossierVerification())
+  );
+});
+
+test("un numéro de pièce trop court est refusé", async () => {
+  await assertFails(
+    setDoc(
+      doc(dbFor("alice"), "verifications", "alice"),
+      dossierVerification({
+        identite: { typePiece: "CNIB", numeroPiece: "12", photoUrl: "" },
+      })
+    )
+  );
+});
+
+test("un dossier sans engagement est refusé", async () => {
+  await assertFails(
+    setDoc(
+      doc(dbFor("alice"), "verifications", "alice"),
+      dossierVerification({ engagement: false })
+    )
+  );
+});
+
+const seedVerification = async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "verifications", "alice"), {
+      ...dossierVerification(),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+  });
+};
+
+test("le responsable de la validation attribue un niveau de confiance", async () => {
+  await seedVerification();
+  await assertSucceeds(
+    updateDoc(doc(dbFor("valideur"), "verifications", "alice"), {
+      statut: "validee",
+      niveau: 2,
+      validePar: "valideur",
+      valideParName: "Valideur",
+      valideAt: serverTimestamp(),
+    })
+  );
+});
+
+test("un membre peut mettre à jour un dossier déjà validé", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "verifications", "alice"), {
+      ...dossierVerification(),
+      statut: "validee",
+      niveau: 2,
+      validePar: "valideur",
+      valideParName: "Valideur",
+      valideAt: new Date(),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+  });
+  await assertSucceeds(
+    setDoc(
+      doc(dbFor("alice"), "verifications", "alice"),
+      {
+        nom: "Alice",
+        ville: "Ouagadougou",
+        specialite: "Dépannage",
+        identite: {
+          typePiece: "CNIB",
+          numeroPiece: "B1234567",
+          photoUrl: "",
+        },
+        diplome: {
+          intitule: "Électricité bâtiment",
+          etablissement: "CFPE",
+          annee: 2019,
+          photoUrl: "",
+        },
+        experience: {
+          annees: 7,
+          references: "Deux chantiers récents",
+          zones: "Ouagadougou, Koudougou",
+        },
+        engagement: true,
+        statut: "soumise",
+        niveau: 0,
+        motifRefus: "",
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    )
+  );
+});
+
+test("un membre ne peut pas s'attribuer un niveau de confiance", async () => {
+  await seedVerification();
+  await assertFails(
+    updateDoc(doc(dbFor("alice"), "verifications", "alice"), {
+      statut: "validee",
+      niveau: 3,
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("un membre ordinaire ne peut pas valider une vérification", async () => {
+  await seedVerification();
+  await assertFails(
+    updateDoc(doc(dbFor("bob"), "verifications", "alice"), {
+      statut: "validee",
+      niveau: 3,
+      validePar: "bob",
+      valideParName: "Bob",
+      valideAt: serverTimestamp(),
+    })
+  );
+});
+
+test("le valideur met à jour le niveau de confiance du profil", async () => {
+  await assertSucceeds(
+    updateDoc(doc(dbFor("valideur"), "users", "alice"), {
+      verificationNiveau: 2,
+      verificationStatut: "validee",
+      verificationPar: "valideur",
+      verificationAt: serverTimestamp(),
+    })
+  );
+});
+
+test("le valideur ne peut pas changer le rôle d'un membre", async () => {
+  await assertFails(
+    updateDoc(doc(dbFor("valideur"), "users", "alice"), { role: "admin" })
+  );
+});
+
+test("le valideur ne peut pas modifier le compte administrateur", async () => {
+  await assertFails(
+    updateDoc(doc(dbFor("valideur"), "users", "admin-uid"), {
+      approved: false,
+    })
+  );
+});
+
+test("le valideur approuve une inscription en attente", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "users", "nouveau"), {
+      name: "Nouveau",
+      email: "nouveau@test.com",
+      approved: false,
+      role: "electricien",
+      ville: "Koudougou",
+      bio: "",
+      fcmTokens: [],
+      createdAt: new Date(),
+    });
+  });
+  await assertSucceeds(
+    updateDoc(doc(dbFor("valideur"), "users", "nouveau"), { approved: true })
+  );
+});
+
+/* ------------------------------ Responsables ------------------------------ */
+
+test("le responsable des publications peut publier une version", async () => {
+  await assertSucceeds(
+    setDoc(doc(dbFor("editeur"), "appConfig", "version"), {
+      latestVersionCode: 57,
+      latestVersionName: "1.0.57",
+      apkUrl: "https://example.com/app.apk",
+      bundleUrl: "https://example.com/www.zip",
+      bundleVersion: 57,
+      minNativeCode: 0,
+    })
+  );
+});
+
+test("un membre ordinaire ne peut pas publier une version", async () => {
+  await assertFails(
+    setDoc(doc(dbFor("alice"), "appConfig", "version"), {
+      latestVersionCode: 99,
+      latestVersionName: "9.9.9",
+    })
+  );
+});
+
+test("le responsable des missions lit une demande terminée", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "demandes", "d-terminee"), {
+      clientId: "claire",
+      clientName: "Claire",
+      clientPhone: "",
+      type: "depannage",
+      description: "Tableau réparé",
+      ville: "Ouagadougou",
+      quartier: "Tanghin",
+      position: null,
+      statut: "terminee",
+      assignedTo: "bob",
+      assignedToName: "Bob",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+  });
+  await assertSucceeds(
+    getDoc(doc(dbFor("gestionnaire"), "demandes", "d-terminee"))
+  );
+  await assertFails(getDoc(doc(dbFor("alice"), "demandes", "d-terminee")));
+});
+
 
 

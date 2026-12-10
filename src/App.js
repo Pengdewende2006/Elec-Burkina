@@ -69,7 +69,11 @@ import {
   Map as MapIcon,
   LayoutDashboard,
   Phone,
-  Radio
+  Radio,
+  Flag,
+  ShieldAlert,
+  FileCheck,
+  Award
 } from "lucide-react";
 import { initPush, notifyUser, notifyAll } from "./push";
 import { uploadPhoto } from "./images";
@@ -149,6 +153,51 @@ const TACHES_RESPONSABLE = [
   "Publication des mises à jour",
 ];
 
+// Motifs proposés lors d'un signalement.
+const MOTIFS_SIGNALEMENT = [
+  "Contenu trompeur",
+  "Harcèlement ou insulte",
+  "Arnaque ou demande suspecte",
+  "Faux profil",
+  "Contenu inapproprié",
+  "Autre",
+];
+
+// Niveaux de confiance attribués après vérification guidée.
+const NIVEAUX_CONFIANCE = {
+  1: { label: "Identité vérifiée", tone: "info" },
+  2: { label: "Professionnel vérifié", tone: "success" },
+  3: { label: "Partenaire de confiance", tone: "accent" },
+};
+
+// Outils du responsable, associés aux travaux que l'administrateur confie.
+const OUTILS_RESPONSABLE = {
+  "Modération du fil": {
+    description: "Examiner les signalements et traiter les contenus douteux.",
+    icon: ShieldAlert,
+  },
+  "Validation des profils": {
+    description: "Approuver les inscriptions, les profils et les vérifications.",
+    icon: UserCheck,
+  },
+  "Gestion des missions": {
+    description: "Suivre les demandes d'intervention du réseau.",
+    icon: ClipboardList,
+  },
+  "Support aux membres": {
+    description: "Répondre aux membres et les orienter.",
+    icon: MessageCircle,
+  },
+  "Animation du réseau": {
+    description: "Suivre la vie du réseau, ville par ville.",
+    icon: Users,
+  },
+  "Publication des mises à jour": {
+    description: "Publier le dernier paquet web préparé par GitHub.",
+    icon: Download,
+  },
+};
+
 /* ================================================================== */
 /* Application                                                         */
 /* ================================================================== */
@@ -202,6 +251,11 @@ export default function App() {
   const [demandeOpen, setDemandeOpen] = useState(false);
   const [demandeType, setDemandeType] = useState("depannage");
   const [notation, setNotation] = useState(null);
+  const [signalements, setSignalements] = useState([]);
+  const [signalementCible, setSignalementCible] = useState(null);
+  const [verifications, setVerifications] = useState([]);
+  const [verifOpen, setVerifOpen] = useState(false);
+  const [maVerification, setMaVerification] = useState(null);
   const [demandesActives, setDemandesActives] = useState([]);
   const [demandesAssignees, setDemandesAssignees] = useState([]);
   const [conversations, setConversations] = useState([]);
@@ -474,6 +528,73 @@ export default function App() {
     );
     return () => unsub();
   }, [user, profile?.role]);
+
+  // Signalements : seuls l'administrateur et les responsables chargés de la
+  // modération voient la file d'attente.
+  useEffect(() => {
+    const taches = profile?.responsable?.taches || [];
+    const moderateur =
+      profile?.role === "admin" || taches.includes("Modération du fil");
+    if (!user || !moderateur) {
+      setSignalements([]);
+      return;
+    }
+    const q = query(
+      collection(db, "signalements"),
+      orderBy("createdAt", "desc"),
+      limit(100)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => setSignalements(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+      (e) => console.log("signalements:", e.code)
+    );
+    return () => unsub();
+  }, [user, profile?.role, profile?.responsable?.taches?.join("|")]);
+
+  // Vérifications guidées à examiner : administrateur et responsables chargés
+  // de la validation des profils.
+  useEffect(() => {
+    const taches = profile?.responsable?.taches || [];
+    const valideur =
+      profile?.role === "admin" || taches.includes("Validation des profils");
+    if (!user || !valideur) {
+      setVerifications([]);
+      return;
+    }
+    const q = query(
+      collection(db, "verifications"),
+      where("statut", "==", "soumise"),
+      limit(100)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => setVerifications(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+      (e) => console.log("verifications:", e.code)
+    );
+    return () => unsub();
+  }, [user, profile?.role, profile?.responsable?.taches?.join("|")]);
+
+  // Sa propre vérification : pour afficher l'état exact dans le profil.
+  useEffect(() => {
+    if (!user) {
+      setMaVerification(null);
+      return;
+    }
+    let vivant = true;
+    getDoc(doc(db, "verifications", user.uid))
+      .then((snap) => {
+        if (vivant) {
+          setMaVerification(
+            snap.exists() ? { id: snap.id, ...snap.data() } : null
+          );
+        }
+      })
+      .catch((e) => console.log("maVerification:", e.code));
+    return () => {
+      vivant = false;
+    };
+  }, [user, profile?.verificationStatut]);
 
   // Demandes d'intervention : le client voit les siennes, l'électricien les
   // demandes ouvertes + celles qui lui sont attribuées, l'admin voit tout.
@@ -791,6 +912,157 @@ export default function App() {
       showNotif("Responsable retiré");
     } catch (e) {
       showNotif("Retrait impossible", "error");
+    }
+  };
+
+  /* ---------------- Signalements et confiance ---------------- */
+
+  // Ouvre la fenêtre de signalement pour un contenu précis.
+  const ouvrirSignalement = (cible) => {
+    if (!cible) return;
+    setSignalementCible(cible);
+  };
+
+  const envoyerSignalement = async ({ motif, details }) => {
+    const cible = signalementCible;
+    if (!cible || !user) return;
+    try {
+      await addDoc(collection(db, "signalements"), {
+        cibleType: cible.type,
+        cibleId: String(cible.id || "").slice(0, 120),
+        cibleNom: String(cible.nom || "").slice(0, 120),
+        cibleAuteur: String(cible.auteur || "").slice(0, 120),
+        motif,
+        details: String(details || "").slice(0, 500),
+        auteurId: user.uid,
+        auteurName: String(profile.name || "").slice(0, 80),
+        statut: "nouveau",
+        createdAt: serverTimestamp(),
+      });
+      setSignalementCible(null);
+      showNotif("Signalement transmis. Merci pour ta vigilance.");
+    } catch (e) {
+      showNotif("Signalement impossible", "error");
+    }
+  };
+
+  const traiterSignalement = async (s, statut) => {
+    try {
+      await updateDoc(doc(db, "signalements", s.id), {
+        statut,
+        traitePar: user.uid,
+        traiteParName: profile.name || "",
+        traiteAt: serverTimestamp(),
+      });
+      showNotif(
+        statut === "traite"
+          ? "Signalement traité"
+          : "Signalement classé sans suite"
+      );
+    } catch (e) {
+      showNotif("Action impossible", "error");
+    }
+  };
+
+  // Envoi (ou renvoi) du dossier de vérification guidée.
+  const envoyerVerification = async (donnees) => {
+    if (!user) return;
+    const corps = {
+      uid: user.uid,
+      nom: String(profile.name || "").slice(0, 80),
+      role: profile.role,
+      ville: String(profile.ville || "").slice(0, 80),
+      specialite: String(profile.specialite || "").slice(0, 80),
+      identite: {
+        typePiece: donnees.typePiece || "CNIB",
+        numeroPiece: String(donnees.numeroPiece || "").slice(0, 60),
+        photoUrl: donnees.photoIdentite || "",
+      },
+      diplome: {
+        intitule: String(donnees.diplome || "").slice(0, 120),
+        etablissement: String(donnees.etablissement || "").slice(0, 120),
+        annee: Math.max(0, Math.min(2100, Number(donnees.annee) || 0)),
+        photoUrl: donnees.photoDiplome || "",
+      },
+      experience: {
+        annees: Math.max(0, Math.min(60, Number(donnees.annees) || 0)),
+        references: String(donnees.references || "").slice(0, 500),
+        zones: String(donnees.zones || "").slice(0, 200),
+      },
+      engagement: true,
+      statut: "soumise",
+      niveau: 0,
+      motifRefus: "",
+      updatedAt: serverTimestamp(),
+    };
+    // uid, rôle et date de création ne changent jamais après le dépôt :
+    // seuls les pièces du dossier et le statut sont réécrits.
+    const { uid, role, ...dossier } = corps;
+    try {
+      await setDoc(
+        doc(db, "verifications", user.uid),
+        maVerification
+          ? dossier
+          : { ...corps, createdAt: serverTimestamp() },
+        { merge: true }
+      );
+      setMaVerification({ id: user.uid, ...corps });
+      setVerifOpen(false);
+      showNotif("Vérification envoyée : un responsable va l'examiner.");
+      users
+        .filter(
+          (u) =>
+            u.role === "admin" ||
+            (u.responsable?.taches || []).includes("Validation des profils")
+        )
+        .forEach((u) =>
+          notifyUser({
+            toUid: u.id,
+            type: "review",
+            title: "Nouvelle vérification à examiner",
+            body: `${profile.name || "Un membre"} a envoyé son dossier de confiance.`,
+            data: { route: "admin" },
+          })
+        );
+    } catch (e) {
+      showNotif("Envoi de la vérification impossible", "error");
+    }
+  };
+
+  // Attribution d'un niveau de confiance (0 = refus).
+  const validerVerification = async (v, niveau) => {
+    const statut = niveau > 0 ? "validee" : "refusee";
+    try {
+      await updateDoc(doc(db, "verifications", v.uid), {
+        statut,
+        niveau,
+        validePar: user.uid,
+        valideParName: profile.name || "",
+        valideAt: serverTimestamp(),
+      });
+      await updateDoc(doc(db, "users", v.uid), {
+        verificationNiveau: niveau,
+        verificationStatut: statut,
+        verificationPar: user.uid,
+        verificationAt: serverTimestamp(),
+      });
+      showNotif(
+        niveau > 0 ? "Niveau de confiance attribué" : "Vérification refusée"
+      );
+      notifyUser({
+        toUid: v.uid,
+        type: "review",
+        title: niveau > 0 ? "Vérification validée" : "Vérification à revoir",
+        body:
+          niveau > 0
+            ? `Ton profil obtient le niveau « ${
+                NIVEAUX_CONFIANCE[niveau]?.label || "vérifié"
+              } ».`
+            : "Un responsable a examiné ta vérification et demande des précisions.",
+        data: { route: "profile" },
+      });
+    } catch (e) {
+      showNotif("Validation impossible", "error");
     }
   };
 
@@ -1465,6 +1737,18 @@ export default function App() {
   const estAdmin = profile.role === "admin";
   const estElectricien = !estClient && !estAdmin;
 
+  // Responsabilités confiées par l'administrateur : chaque travail ouvre les
+  // outils correspondants dans l'espace « Responsable ».
+  const tachesResponsable = profile.responsable?.taches || [];
+  const estResponsable = tachesResponsable.length > 0;
+  const peutModerer = estAdmin || tachesResponsable.includes("Modération du fil");
+  const peutValiderProfils =
+    estAdmin || tachesResponsable.includes("Validation des profils");
+  const peutGererMissions =
+    estAdmin || tachesResponsable.includes("Gestion des missions");
+  const peutPublier =
+    estAdmin || tachesResponsable.includes("Publication des mises à jour");
+
   // Les comptes existants dont la ville / spécialité a été saisie librement
   // doivent choisir une valeur officielle à leur prochaine ouverture.
   const besoinCompletion =
@@ -1495,6 +1779,15 @@ export default function App() {
   const pendingUsers = users.filter(u => !u.approved && u.role !== "admin");
   const pendingProfiles = users.filter(u => u.pendingProfile);
   const responsables = users.filter(u => u.responsable);
+  const signalementsNouveaux = signalements.filter(
+    (s) => s.statut === "nouveau"
+  );
+  const verificationsEnAttente = verifications.filter(
+    (v) => v.statut === "soumise"
+  );
+  const badgeResponsable =
+    (peutModerer ? signalementsNouveaux.length : 0) +
+    (peutValiderProfils ? verificationsEnAttente.length : 0);
   const villes = Array.from(
     new Set(
       electriciens
@@ -1555,6 +1848,16 @@ export default function App() {
           label: "Messages",
           badge: nonLuesConversations,
         },
+        ...(estResponsable
+          ? [
+              {
+                id: "responsable",
+                icon: ShieldCheck,
+                label: "Responsable",
+                badge: badgeResponsable,
+              },
+            ]
+          : []),
       ]
     : [
         { id: "feed", icon: Home, label: "Accueil" },
@@ -1571,6 +1874,16 @@ export default function App() {
           label: "Messages",
           badge: nonLuesConversations,
         },
+        ...(estResponsable
+          ? [
+              {
+                id: "responsable",
+                icon: ShieldCheck,
+                label: "Responsable",
+                badge: badgeResponsable,
+              },
+            ]
+          : []),
         { id: "outils", icon: Wrench, label: "Outils" },
         ...(estAdmin
           ? [
@@ -1966,6 +2279,17 @@ export default function App() {
                       isAdmin={profile.role === "admin"}
                       onOpenProfile={() => setViewProfile(author)}
                       onOpenImage={setLightbox}
+                      onSignaler={() =>
+                        ouvrirSignalement({
+                          type: "post",
+                          id: post.id,
+                          nom: `${author.name} · ${(post.content || "").slice(
+                            0,
+                            50
+                          )}`,
+                          auteur: post.userId,
+                        })
+                      }
                     />
                   );
                 })
@@ -2314,6 +2638,7 @@ export default function App() {
               onNoter={setNotation}
               onMessage={openChat}
               onOpenProfile={setViewProfile}
+              onSignaler={ouvrirSignalement}
               onNew={() => {
                 setDemandeType("depannage");
                 setDemandeOpen(true);
@@ -2329,6 +2654,39 @@ export default function App() {
               onAccepter={accepterDemande}
               onTerminer={terminerDemande}
               onMessage={openChat}
+              onSignaler={ouvrirSignalement}
+            />
+          )}
+
+          {/* ---------------- Espace responsable ---------------- */}
+          {activeTab === "responsable" && estResponsable && (
+            <EspaceResponsable
+              profil={profile}
+              taches={tachesResponsable}
+              users={users}
+              demandes={demandes}
+              posts={posts}
+              signalements={signalements}
+              verifications={verifications}
+              pendingUsers={pendingUsers}
+              pendingProfiles={pendingProfiles}
+              peutModerer={peutModerer}
+              peutValiderProfils={peutValiderProfils}
+              peutPublier={peutPublier}
+              peutGererMissions={peutGererMissions}
+              onTraiterSignalement={traiterSignalement}
+              onValiderVerification={validerVerification}
+              onApproveUser={approveUser}
+              onApproveProfile={approveProfileChange}
+              onRejectProfile={rejectProfileChange}
+              onOpenProfile={setViewProfile}
+              onMessage={openChat}
+              ghRelease={ghRelease}
+              publishing={publishing}
+              changementsNatifs={changementsNatifs}
+              onChangementsNatifs={setChangementsNatifs}
+              onCheckRelease={checkRelease}
+              onPublishRelease={publishRelease}
             />
           )}
 
@@ -3043,6 +3401,21 @@ export default function App() {
         uploadPhoto={uploadPhoto}
       />
 
+      <SignalementSheet
+        cible={signalementCible}
+        onClose={() => setSignalementCible(null)}
+        onEnvoyer={envoyerSignalement}
+      />
+
+      <VerificationSheet
+        open={verifOpen}
+        initial={maVerification}
+        profil={profile}
+        onClose={() => setVerifOpen(false)}
+        onEnvoyer={envoyerVerification}
+        uploadPhoto={uploadPhoto}
+      />
+
       <CompletionProfil
         open={besoinCompletion}
         profil={profile}
@@ -3076,6 +3449,16 @@ export default function App() {
           setResponsableEdit(membre);
           setResponsableOpen(true);
         }}
+        onSignaler={(p) =>
+          ouvrirSignalement({
+            type: "profil",
+            id: p.id || p.uid || "",
+            nom: p.name || "",
+            auteur: p.id || p.uid || "",
+          })
+        }
+        maVerification={maVerification}
+        onOuvrirVerification={() => setVerifOpen(true)}
       />
 
       {responsableOpen && (
@@ -3205,7 +3588,8 @@ function PostCard({
   onApply,
   isAdmin,
   onOpenProfile,
-  onOpenImage
+  onOpenImage,
+  onSignaler
 }) {
   const [liveComments, setLiveComments] = useState([]);
   const [candidatures, setCandidatures] = useState([]);
@@ -3312,6 +3696,11 @@ function PostCard({
           <Badge tone="danger" icon={<Megaphone size={11} />}>
             Mission
           </Badge>
+        )}
+        {!isAuthor && onSignaler && (
+          <IconButton label="Signaler" size={30} onClick={onSignaler}>
+            <Flag size={14} />
+          </IconButton>
         )}
       </div>
 
@@ -3570,6 +3959,9 @@ function ProfileSheet({
   onToggleVerified,
   onToggleDisponible,
   onNominateResponsable,
+  onSignaler,
+  maVerification,
+  onOuvrirVerification,
 }) {
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({
@@ -3617,6 +4009,13 @@ function ProfileSheet({
       : person.role === "client"
         ? "Client"
         : "Électricien";
+
+  // État du dossier de confiance (le document personnel est plus récent que
+  // le champ recopié sur le profil).
+  const statutVerif =
+    (isSelf && maVerification?.statut) ||
+    person.verificationStatut ||
+    "non_commence";
 
   const enregistrer = async () => {
     if (!isSelf) {
@@ -3720,6 +4119,17 @@ function ProfileSheet({
                 Vérifié
               </Badge>
             )}
+            {!person.verified &&
+              NIVEAUX_CONFIANCE[person.verificationNiveau] && (
+                <Badge
+                  tone={
+                    NIVEAUX_CONFIANCE[person.verificationNiveau].tone
+                  }
+                  icon={<Award size={11} />}
+                >
+                  {NIVEAUX_CONFIANCE[person.verificationNiveau].label}
+                </Badge>
+              )}
             {person.responsable && (
               <Badge tone="accent" icon={<ClipboardList size={11} />}>
                 {person.responsable.titre || "Responsable"}
@@ -3784,6 +4194,65 @@ function ProfileSheet({
               un administrateur. Tes informations actuelles restent visibles en
               attendant.
             </span>
+          </div>
+        )}
+
+        {isSelf && person.role === "electricien" && (
+          <div
+            style={{
+              marginTop: 14,
+              padding: "12px 14px",
+              borderRadius: R.md,
+              background: C.bg,
+              border: `1px solid ${C.border}`,
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                marginBottom: 6,
+                flexWrap: "wrap",
+              }}
+            >
+              <Award size={16} style={{ color: C.accent }} />
+              <span style={{ ...T.smallStrong, color: C.text }}>
+                Confiance & vérification
+              </span>
+              {NIVEAUX_CONFIANCE[person.verificationNiveau] && (
+                <Badge
+                  tone={NIVEAUX_CONFIANCE[person.verificationNiveau].tone}
+                  icon={<ShieldCheck size={11} />}
+                >
+                  {NIVEAUX_CONFIANCE[person.verificationNiveau].label}
+                </Badge>
+              )}
+            </div>
+            <p style={{ ...T.caption, color: C.muted, margin: "0 0 10px" }}>
+              {statutVerif === "soumise"
+                ? "Ton dossier est envoyé : un responsable le vérifie avant de te donner un niveau de confiance."
+                : statutVerif === "refusee"
+                  ? "Ton dossier doit être complété. Reprends la vérification guidée pour envoyer les pièces manquantes."
+                  : person.verificationNiveau > 0
+                    ? "Ton niveau de confiance est visible sur ton profil. Tu peux mettre à jour tes pièces à tout moment."
+                    : "Identité, diplôme et expérience : un dossier guidé en 4 étapes qui rassure les clients et les missions."}
+            </p>
+            <Button
+              variant="secondary"
+              size="sm"
+              full
+              icon={<FileCheck size={14} />}
+              onClick={onOuvrirVerification}
+            >
+              {statutVerif === "soumise"
+                ? "Suivre mon dossier"
+                : statutVerif === "refusee"
+                  ? "Reprendre mon dossier"
+                  : person.verificationNiveau > 0
+                    ? "Mettre à jour mon dossier"
+                    : "Commencer ma vérification"}
+            </Button>
           </div>
         )}
 
@@ -4194,6 +4663,16 @@ function ProfileSheet({
                     <MessageCircle size={16} /> Contacter sur WhatsApp
                   </a>
                 )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  full
+                  icon={<Flag size={13} />}
+                  onClick={() => onSignaler && onSignaler(person)}
+                  style={{ marginTop: 6, color: C.danger }}
+                >
+                  Signaler ce profil
+                </Button>
               </>
             )}
           </>
@@ -5473,6 +5952,1332 @@ function BlocDiagnostic() {
         </div>
       )}
     </div>
+  );
+}
+
+/* ================================================================== */
+/* Espace responsable                                                  */
+/* ================================================================== */
+
+function EspaceResponsable({
+  profil,
+  taches,
+  users,
+  demandes,
+  signalements,
+  verifications,
+  pendingUsers,
+  pendingProfiles,
+  peutModerer,
+  peutValiderProfils,
+  peutPublier,
+  peutGererMissions,
+  onTraiterSignalement,
+  onValiderVerification,
+  onApproveUser,
+  onApproveProfile,
+  onRejectProfile,
+  onOpenProfile,
+  onMessage,
+  ghRelease,
+  publishing,
+  changementsNatifs,
+  onChangementsNatifs,
+  onCheckRelease,
+  onPublishRelease,
+}) {
+  const nouveaux = signalements.filter((s) => s.statut === "nouveau");
+  const verifs = verifications.filter((v) => v.statut === "soumise");
+  const ouvertes = demandes.filter((d) => d.statut === "ouverte");
+  const parVille = {};
+  users
+    .filter((u) => u.approved)
+    .forEach((u) => {
+      const v = (u.ville || "Non renseignée").trim();
+      parVille[v] = (parVille[v] || 0) + 1;
+    });
+  const villesTriees = Object.entries(parVille).sort((a, b) => b[1] - a[1]);
+  const membresSupport = users
+    .filter((u) => u.approved && u.id !== profil.id)
+    .sort((a, b) => (a.name || "").localeCompare(b.name || "", "fr"))
+    .slice(0, 15);
+
+  const support =
+    taches.includes("Support aux membres") || profil.role === "admin";
+  const animation =
+    taches.includes("Animation du réseau") || profil.role === "admin";
+
+  const etiquetteCible = (s) =>
+    s.cibleType === "post"
+      ? "Publication"
+      : s.cibleType === "profil"
+        ? "Profil"
+        : "Demande";
+
+  return (
+    <div
+      className="eb-fade"
+      style={{ padding: "16px 14px 0", paddingBottom: 96 }}
+    >
+      <SectionTitle
+        action={
+          <Badge tone="accent" icon={<ShieldCheck size={11} />}>
+            {taches.length} outil{taches.length > 1 ? "s" : ""}
+          </Badge>
+        }
+      >
+        Espace responsable
+      </SectionTitle>
+
+      <Card
+        style={{
+          padding: 16,
+          marginBottom: 14,
+          background:
+            "radial-gradient(120% 140% at 100% 0%, rgba(245,158,11,0.18), transparent 55%), linear-gradient(160deg, #12203a 0%, #0e1728 100%)",
+          border: `1px solid ${C.borderStrong}`,
+        }}
+      >
+        <div style={{ ...T.overline, color: C.accent }}>Tes responsabilités</div>
+        <h2 style={{ ...T.h2, margin: "5px 0 6px" }}>
+          {profil.responsable?.titre || "Responsable"}
+        </h2>
+        <p style={{ ...T.small, color: C.muted, margin: "0 0 10px" }}>
+          Les outils ci-dessous correspondent aux travaux que l'administrateur
+          t'a confiés. Chaque action est notifiée aux membres concernés.
+        </p>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+          {taches.map((t) => (
+            <span
+              key={t}
+              style={{
+                ...T.caption,
+                color: C.textSoft,
+                background: "rgba(255,255,255,0.05)",
+                border: `1px solid ${C.border}`,
+                borderRadius: R.pill,
+                padding: "3px 9px",
+              }}
+            >
+              {t}
+            </span>
+          ))}
+        </div>
+      </Card>
+
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "1fr 1fr",
+          gap: 10,
+          marginBottom: 18,
+        }}
+      >
+        {[
+          {
+            value: peutModerer ? nouveaux.length : 0,
+            label: "Signalements",
+            color: C.danger,
+            icon: ShieldAlert,
+          },
+          {
+            value: peutValiderProfils ? verifs.length : 0,
+            label: "Vérifications",
+            color: C.success,
+            icon: Award,
+          },
+          {
+            value: peutGererMissions ? ouvertes.length : 0,
+            label: "Demandes ouvertes",
+            color: C.accent,
+            icon: Wrench,
+          },
+          {
+            value: users.filter((u) => u.approved).length,
+            label: "Membres actifs",
+            color: C.info,
+            icon: Users,
+          },
+        ].map(({ value, label, color, icon: Icon }) => (
+          <Card key={label} style={{ padding: 13 }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                marginBottom: 6,
+              }}
+            >
+              <span style={{ ...T.display, fontSize: 24, color }}>{value}</span>
+              <span
+                style={{
+                  width: 28,
+                  height: 28,
+                  borderRadius: 8,
+                  background: `${color}18`,
+                  border: `1px solid ${color}33`,
+                  display: "grid",
+                  placeItems: "center",
+                  color,
+                }}
+              >
+                <Icon size={14} />
+              </span>
+            </div>
+            <div style={{ ...T.caption, color: C.muted }}>{label}</div>
+          </Card>
+        ))}
+      </div>
+
+      {peutModerer && (
+        <>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              marginBottom: 10,
+            }}
+          >
+            <span style={{ ...T.overline, color: C.muted }}>
+              Signalements à traiter
+            </span>
+            <Badge tone={nouveaux.length ? "danger" : "neutral"}>
+              {nouveaux.length}
+            </Badge>
+          </div>
+
+          {nouveaux.length === 0 ? (
+            <Card
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: 12,
+                marginBottom: 18,
+                background: "transparent",
+                borderStyle: "dashed",
+              }}
+            >
+              <CheckCircle2 size={16} style={{ color: C.success }} />
+              <span style={{ ...T.caption, color: C.faint }}>
+                Aucun signalement en attente. Le fil est sain.
+              </span>
+            </Card>
+          ) : (
+            nouveaux.map((s) => (
+              <Card key={s.id} style={{ padding: 14, marginBottom: 8 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                    marginBottom: 6,
+                  }}
+                >
+                  <Badge tone="danger" icon={<Flag size={11} />}>
+                    {s.motif}
+                  </Badge>
+                  <span style={{ ...T.caption, color: C.faint }}>
+                    {timeAgo(s.createdAt) || "à l'instant"}
+                  </span>
+                </div>
+                <div style={{ ...T.smallStrong, color: C.text }}>
+                  {etiquetteCible(s)} · {s.cibleNom || "contenu"}
+                </div>
+                {s.details && (
+                  <p style={{ ...T.caption, color: C.muted, margin: "5px 0 0" }}>
+                    « {s.details} »
+                  </p>
+                )}
+                <div style={{ ...T.caption, color: C.faint, marginTop: 6 }}>
+                  Signalé par {s.auteurName || "un membre"}
+                </div>
+                <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                  <Button
+                    variant="success"
+                    size="sm"
+                    full
+                    icon={<CheckCircle2 size={13} />}
+                    onClick={() => onTraiterSignalement(s, "traite")}
+                  >
+                    Traiter
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    full
+                    icon={<XCircle size={13} />}
+                    onClick={() => onTraiterSignalement(s, "rejete")}
+                  >
+                    Sans suite
+                  </Button>
+                </div>
+              </Card>
+            ))
+          )}
+        </>
+      )}
+
+      {peutValiderProfils && (
+        <>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              marginBottom: 10,
+            }}
+          >
+            <span style={{ ...T.overline, color: C.muted }}>
+              Vérifications guidées
+            </span>
+            <Badge tone={verifs.length ? "accent" : "neutral"}>
+              {verifs.length}
+            </Badge>
+          </div>
+
+          {verifs.length === 0 ? (
+            <Card
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: 12,
+                marginBottom: 18,
+                background: "transparent",
+                borderStyle: "dashed",
+              }}
+            >
+              <FileCheck size={16} style={{ color: C.faint }} />
+              <span style={{ ...T.caption, color: C.faint }}>
+                Aucun dossier de confiance à examiner.
+              </span>
+            </Card>
+          ) : (
+            verifs.map((v) => (
+              <CarteVerification
+                key={v.uid || v.id}
+                verification={v}
+                onValider={onValiderVerification}
+                onOpenProfile={onOpenProfile}
+              />
+            ))
+          )}
+
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              margin: "18px 0 10px",
+            }}
+          >
+            <span style={{ ...T.overline, color: C.muted }}>
+              Inscriptions à approuver
+            </span>
+            <Badge tone={pendingUsers.length ? "danger" : "neutral"}>
+              {pendingUsers.length}
+            </Badge>
+          </div>
+
+          {pendingUsers.length === 0 ? (
+            <Card
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: 12,
+                marginBottom: 18,
+                background: "transparent",
+                borderStyle: "dashed",
+              }}
+            >
+              <CheckCircle2 size={16} style={{ color: C.success }} />
+              <span style={{ ...T.caption, color: C.faint }}>
+                Aucune inscription en attente.
+              </span>
+            </Card>
+          ) : (
+            pendingUsers.map((u) => (
+              <Card key={u.id} style={{ padding: 14, marginBottom: 8 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 11,
+                    marginBottom: 10,
+                  }}
+                >
+                  <Avatar name={u.name} size={38} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ ...T.bodyStrong }}>{u.name}</div>
+                    <div style={{ ...T.caption, color: C.muted }}>
+                      {[u.ville, u.specialite].filter(Boolean).join(" · ") ||
+                        "Électricien"}
+                    </div>
+                  </div>
+                </div>
+                <Button
+                  variant="success"
+                  full
+                  size="sm"
+                  icon={<UserCheck size={14} />}
+                  onClick={() => onApproveUser(u.id)}
+                >
+                  Approuver
+                </Button>
+              </Card>
+            ))
+          )}
+
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              margin: "18px 0 10px",
+            }}
+          >
+            <span style={{ ...T.overline, color: C.muted }}>
+              Profils à valider
+            </span>
+            <Badge tone={pendingProfiles.length ? "accent" : "neutral"}>
+              {pendingProfiles.length}
+            </Badge>
+          </div>
+
+          {pendingProfiles.length === 0 ? (
+            <Card
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: 12,
+                marginBottom: 18,
+                background: "transparent",
+                borderStyle: "dashed",
+              }}
+            >
+              <CheckCircle2 size={16} style={{ color: C.success }} />
+              <span style={{ ...T.caption, color: C.faint }}>
+                Aucune modification de profil en attente.
+              </span>
+            </Card>
+          ) : (
+            pendingProfiles.map((u) => (
+              <Card key={u.id} style={{ padding: 14, marginBottom: 8 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 11,
+                    marginBottom: 8,
+                  }}
+                >
+                  <Avatar name={u.pendingProfile.name || u.name} size={38} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ ...T.bodyStrong }}>{u.name}</div>
+                    <div style={{ ...T.caption, color: C.muted }}>
+                      Demande de {u.pendingProfile.name || u.name}
+                    </div>
+                  </div>
+                </div>
+                {[
+                  ["Ville", u.pendingProfile.ville],
+                  ["Spécialité", u.pendingProfile.specialite],
+                  ["Téléphone", u.pendingProfile.phone],
+                ].map(([label, valeur]) => (
+                  <div
+                    key={label}
+                    style={{ ...T.caption, color: C.textSoft, marginBottom: 2 }}
+                  >
+                    <span style={{ color: C.faint }}>{label} : </span>
+                    {valeur || "—"}
+                  </div>
+                ))}
+                <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                  <Button
+                    variant="success"
+                    size="sm"
+                    full
+                    icon={<CheckCircle2 size={13} />}
+                    onClick={() => onApproveProfile(u)}
+                  >
+                    Valider
+                  </Button>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    full
+                    icon={<XCircle size={13} />}
+                    onClick={() => onRejectProfile(u)}
+                  >
+                    Refuser
+                  </Button>
+                </div>
+              </Card>
+            ))
+          )}
+        </>
+      )}
+
+      {peutGererMissions && (
+        <>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              margin: "18px 0 10px",
+            }}
+          >
+            <span style={{ ...T.overline, color: C.muted }}>
+              Missions et demandes
+            </span>
+            <Badge tone="accent">{ouvertes.length} ouvertes</Badge>
+          </div>
+          {demandes.length === 0 ? (
+            <Card
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: 12,
+                marginBottom: 18,
+                background: "transparent",
+                borderStyle: "dashed",
+              }}
+            >
+              <ClipboardList size={16} style={{ color: C.faint }} />
+              <span style={{ ...T.caption, color: C.faint }}>
+                Aucune demande visible pour le moment.
+              </span>
+            </Card>
+          ) : (
+            demandes.slice(0, 12).map((d) => (
+              <Card key={d.id} style={{ padding: 12, marginBottom: 8 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ ...T.smallStrong, color: C.text }}>
+                      {d.clientName || "Client"} ·{" "}
+                      {[d.quartier, d.ville].filter(Boolean).join(", ")}
+                    </div>
+                    <div style={{ ...T.caption, color: C.faint, marginTop: 2 }}>
+                      {d.type === "installation" ? "Installation" : "Dépannage"} ·{" "}
+                      {timeAgo(d.createdAt) || "à l'instant"}
+                    </div>
+                  </div>
+                  <Badge
+                    tone={
+                      d.statut === "ouverte"
+                        ? "accent"
+                        : d.statut === "terminee"
+                          ? "success"
+                          : d.statut === "annulee"
+                            ? "danger"
+                            : "info"
+                    }
+                  >
+                    {d.statut}
+                  </Badge>
+                </div>
+              </Card>
+            ))
+          )}
+        </>
+      )}
+
+      {support && (
+        <>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              margin: "18px 0 10px",
+            }}
+          >
+            <span style={{ ...T.overline, color: C.muted }}>
+              Support aux membres
+            </span>
+            <Badge tone="neutral">{membresSupport.length}</Badge>
+          </div>
+          {membresSupport.map((u) => (
+            <Card key={u.id} style={{ padding: 10, marginBottom: 6 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+                <Avatar
+                  name={u.name}
+                  size={34}
+                  onClick={() => onOpenProfile(u)}
+                />
+                <button
+                  onClick={() => onOpenProfile(u)}
+                  className="eb-btn"
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    textAlign: "left",
+                    background: "transparent",
+                    border: "none",
+                    cursor: "pointer",
+                    padding: 0,
+                  }}
+                >
+                  <span
+                    style={{
+                      display: "block",
+                      ...T.smallStrong,
+                      color: C.text,
+                    }}
+                  >
+                    {u.name}
+                  </span>
+                  <span style={{ display: "block", ...T.caption, color: C.faint }}>
+                    {[u.ville, u.specialite].filter(Boolean).join(" · ")}
+                  </span>
+                </button>
+                <IconButton
+                  label="Écrire"
+                  size={32}
+                  onClick={() => onMessage(u)}
+                >
+                  <MessageCircle size={14} />
+                </IconButton>
+              </div>
+            </Card>
+          ))}
+        </>
+      )}
+
+      {animation && (
+        <>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              margin: "18px 0 10px",
+            }}
+          >
+            <span style={{ ...T.overline, color: C.muted }}>
+              Animation du réseau
+            </span>
+            <Badge tone="neutral">{villesTriees.length} villes</Badge>
+          </div>
+          <Card style={{ padding: 14, marginBottom: 18 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {villesTriees.map(([ville, nombre]) => (
+                <span
+                  key={ville}
+                  style={{
+                    ...T.caption,
+                    color: C.textSoft,
+                    background: C.bg,
+                    border: `1px solid ${C.border}`,
+                    borderRadius: R.pill,
+                    padding: "4px 10px",
+                  }}
+                >
+                  {ville} · <b style={{ color: C.accent }}>{nombre}</b>
+                </span>
+              ))}
+            </div>
+          </Card>
+        </>
+      )}
+
+      {peutPublier && (
+        <>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              margin: "18px 0 10px",
+            }}
+          >
+            <span style={{ ...T.overline, color: C.muted }}>
+              Publication des mises à jour
+            </span>
+          </div>
+          <Card style={{ padding: 16, marginBottom: 18 }}>
+            <p style={{ ...T.small, color: C.muted, margin: "0 0 10px" }}>
+              Publie le dernier paquet web construit par GitHub. Les téléphones
+              à jour s'actualisent sans installer d'APK.
+            </p>
+            <BlocDiagnostic />
+            {ghRelease ? (
+              <>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    background: C.bg,
+                    border: `1px solid ${C.border}`,
+                    borderRadius: R.md,
+                    padding: "10px 12px",
+                    marginBottom: 10,
+                  }}
+                >
+                  <span style={{ ...T.small, color: C.textSoft }}>
+                    Version prête
+                  </span>
+                  <Badge tone="accent">{ghRelease.latestVersionName}</Badge>
+                </div>
+                <label
+                  style={{
+                    display: "flex",
+                    alignItems: "flex-start",
+                    gap: 8,
+                    marginBottom: 10,
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={changementsNatifs}
+                    onChange={(e) => onChangementsNatifs(e.target.checked)}
+                    style={{ marginTop: 2 }}
+                  />
+                  <span style={{ ...T.caption, color: C.muted }}>
+                    Cette version contient des changements natifs (APK requise).
+                  </span>
+                </label>
+                <Button
+                  variant="success"
+                  full
+                  loading={publishing}
+                  icon={<CheckCircle2 size={16} />}
+                  onClick={onPublishRelease}
+                >
+                  Publier cette version
+                </Button>
+              </>
+            ) : (
+              <Button
+                variant="outline"
+                full
+                icon={<RefreshCw size={15} />}
+                onClick={onCheckRelease}
+              >
+                Vérifier la dernière release
+              </Button>
+            )}
+          </Card>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* Carte d'un dossier de vérification à examiner. */
+function CarteVerification({ verification, onValider, onOpenProfile }) {
+  const [niveau, setNiveau] = useState(2);
+  const [envoi, setEnvoi] = useState(false);
+  const v = verification;
+
+  const valider = async (choix) => {
+    setEnvoi(true);
+    await onValider(v, choix);
+    setEnvoi(false);
+  };
+
+  return (
+    <Card style={{ padding: 14, marginBottom: 8 }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          marginBottom: 6,
+        }}
+      >
+        <div style={{ ...T.smallStrong, color: C.text }}>
+          {v.nom || "Membre"}
+        </div>
+        <span style={{ ...T.caption, color: C.faint }}>
+          {timeAgo(v.soumisAt || v.updatedAt) || "à l'instant"}
+        </span>
+      </div>
+      <div style={{ ...T.caption, color: C.muted, marginBottom: 2 }}>
+        <span style={{ color: C.faint }}>Ville : </span>
+        {v.ville || "—"}
+        {v.specialite ? ` · ${v.specialite}` : ""}
+      </div>
+      <div style={{ ...T.caption, color: C.textSoft, marginTop: 6 }}>
+        <b style={{ color: C.faint }}>Identité : </b>
+        {v.identite?.typePiece || "pièce"} · {v.identite?.numeroPiece || "—"}
+      </div>
+      <div style={{ ...T.caption, color: C.textSoft }}>
+        <b style={{ color: C.faint }}>Diplôme : </b>
+        {v.diplome?.intitule || "aucun diplôme déclaré"}
+        {v.diplome?.annee ? ` (${v.diplome.annee})` : ""}
+      </div>
+      <div style={{ ...T.caption, color: C.textSoft }}>
+        <b style={{ color: C.faint }}>Expérience : </b>
+        {v.experience?.annees || 0} an(s)
+        {v.experience?.zones ? ` · ${v.experience.zones}` : ""}
+      </div>
+      {v.experience?.references && (
+        <p style={{ ...T.caption, color: C.muted, margin: "5px 0 0" }}>
+          Références : {v.experience.references}
+        </p>
+      )}
+
+      <Select
+        label="Niveau de confiance à attribuer"
+        value={niveau}
+        onChange={(e) => setNiveau(Number(e.target.value))}
+        style={{ marginTop: 10 }}
+        selectStyle={{ height: 40 }}
+      >
+        {[1, 2, 3].map((n) => (
+          <option key={n} value={n}>
+            {NIVEAUX_CONFIANCE[n].label}
+          </option>
+        ))}
+      </Select>
+
+      <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+        <Button
+          variant="success"
+          size="sm"
+          full
+          loading={envoi}
+          icon={<Award size={13} />}
+          onClick={() => valider(niveau)}
+        >
+          Valider
+        </Button>
+        <Button
+          variant="danger"
+          size="sm"
+          full
+          icon={<XCircle size={13} />}
+          onClick={() => valider(0)}
+        >
+          Refuser
+        </Button>
+      </div>
+      <Button
+        variant="ghost"
+        size="sm"
+        full
+        onClick={() =>
+          onOpenProfile &&
+          onOpenProfile({
+            id: v.uid,
+            uid: v.uid,
+            name: v.nom,
+            ville: v.ville,
+            specialite: v.specialite,
+            role: v.role,
+            approved: true,
+          })
+        }
+        style={{ marginTop: 4 }}
+      >
+        Voir le profil
+      </Button>
+    </Card>
+  );
+}
+
+/* ================================================================== */
+/* Signalement d'un contenu                                            */
+/* ================================================================== */
+
+function SignalementSheet({ cible, onClose, onEnvoyer }) {
+  const [motif, setMotif] = useState(MOTIFS_SIGNALEMENT[0]);
+  const [details, setDetails] = useState("");
+  const [envoi, setEnvoi] = useState(false);
+
+  useEffect(() => {
+    if (cible) {
+      setMotif(MOTIFS_SIGNALEMENT[0]);
+      setDetails("");
+    }
+  }, [cible]);
+
+  if (!cible) return null;
+
+  const envoyer = async () => {
+    setEnvoi(true);
+    await onEnvoyer({ motif, details });
+    setEnvoi(false);
+  };
+
+  const type =
+    cible.type === "post"
+      ? "Publication"
+      : cible.type === "profil"
+        ? "Profil"
+        : "Demande";
+
+  return (
+    <Sheet open onClose={onClose}>
+      <div style={{ padding: "6px 22px 22px" }}>
+        <div style={{ display: "flex", justifyContent: "flex-end" }}>
+          <IconButton label="Fermer" onClick={onClose}>
+            <X size={18} />
+          </IconButton>
+        </div>
+
+        <div style={{ ...T.overline, color: C.danger, marginBottom: 4 }}>
+          Signalement
+        </div>
+        <h2 style={{ ...T.h1, margin: "0 0 6px" }}>Signaler ce contenu</h2>
+        <p style={{ ...T.small, color: C.muted, margin: "0 0 14px" }}>
+          {type} :{" "}
+          <b style={{ color: C.textSoft }}>{cible.nom || "contenu"}</b>
+        </p>
+
+        <div style={{ ...T.overline, color: C.muted, marginBottom: 8 }}>
+          Motif
+        </div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          {MOTIFS_SIGNALEMENT.map((m) => {
+            const actif = motif === m;
+            return (
+              <button
+                key={m}
+                onClick={() => setMotif(m)}
+                className="eb-btn"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                  padding: "7px 11px",
+                  borderRadius: R.pill,
+                  background: actif ? C.dangerSoft : "transparent",
+                  border: `1px solid ${
+                    actif ? "rgba(239,68,68,0.4)" : C.border
+                  }`,
+                  color: actif ? C.danger : C.muted,
+                  ...T.caption,
+                  fontWeight: actif ? 700 : 500,
+                  cursor: "pointer",
+                }}
+              >
+                {actif ? <CheckCircle2 size={13} /> : <Flag size={13} />}
+                {m}
+              </button>
+            );
+          })}
+        </div>
+
+        <TextArea
+          label="Précisions (facultatif)"
+          placeholder="Explique brièvement ce qui pose problème…"
+          value={details}
+          onChange={(e) => setDetails(e.target.value.slice(0, 500))}
+          style={{ marginTop: 14 }}
+        />
+
+        <Button
+          variant="danger"
+          full
+          loading={envoi}
+          icon={<Flag size={16} />}
+          onClick={envoyer}
+          style={{ marginTop: 14 }}
+        >
+          Envoyer le signalement
+        </Button>
+
+        <p style={{ ...T.caption, color: C.faint, marginTop: 10 }}>
+          Les signalements sont examinés par l'équipe de modération. Un
+          signalement abusif répété peut être sanctionné.
+        </p>
+      </div>
+    </Sheet>
+  );
+}
+
+/* ================================================================== */
+/* Vérification guidée (4 étapes)                                      */
+/* ================================================================== */
+
+function VerificationSheet({ open, initial, profil, onClose, onEnvoyer, uploadPhoto }) {
+  const [etape, setEtape] = useState(0);
+  const [envoi, setEnvoi] = useState(false);
+  const [photoEnCours, setPhotoEnCours] = useState("");
+  const [erreur, setErreur] = useState("");
+  const [form, setForm] = useState({
+    typePiece: "CNIB",
+    numeroPiece: "",
+    photoIdentite: "",
+    diplome: "",
+    etablissement: "",
+    annee: "",
+    photoDiplome: "",
+    annees: "",
+    zones: "",
+    references: "",
+    engagement: false,
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    setEtape(0);
+    setErreur("");
+    setForm({
+      typePiece: initial?.identite?.typePiece || "CNIB",
+      numeroPiece: initial?.identite?.numeroPiece || "",
+      photoIdentite: initial?.identite?.photoUrl || "",
+      diplome: initial?.diplome?.intitule || "",
+      etablissement: initial?.diplome?.etablissement || "",
+      annee: initial?.diplome?.annee || "",
+      photoDiplome: initial?.diplome?.photoUrl || "",
+      annees: initial?.experience?.annees ?? "",
+      zones: initial?.experience?.zones || "",
+      references: initial?.experience?.references || "",
+      engagement: false,
+    });
+  }, [open, initial]);
+
+  if (!open) return null;
+
+  const maj = (champ, valeur) => setForm((f) => ({ ...f, [champ]: valeur }));
+
+  const envoyerPhoto = async (champ, fichier) => {
+    if (!fichier || !uploadPhoto) return;
+    setPhotoEnCours(champ);
+    try {
+      const url = await uploadPhoto(fichier);
+      maj(champ, url);
+    } catch (e) {
+      setErreur("Envoi de la photo impossible. Réessayez.");
+    } finally {
+      setPhotoEnCours("");
+    }
+  };
+
+  const suivant = () => {
+    setErreur("");
+    if (etape === 0 && form.numeroPiece.trim().length < 4) {
+      setErreur("Indique le numéro de ta pièce d'identité.");
+      return;
+    }
+    if (etape === 2 && String(form.annees).trim() === "") {
+      setErreur("Indique le nombre d'années d'expérience (0 si tu débutes).");
+      return;
+    }
+    setEtape((e) => Math.min(3, e + 1));
+  };
+
+  const envoyer = async () => {
+    if (!form.engagement) {
+      setErreur("Coche la charte pour envoyer ton dossier.");
+      return;
+    }
+    setEnvoi(true);
+    await onEnvoyer(form);
+    setEnvoi(false);
+  };
+
+  const etapes = ["Identité", "Diplôme", "Expérience", "Envoi"];
+
+  const boutonPhoto = (champ, libelle, url) => (
+    <label
+      className="eb-btn"
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 8,
+        height: 42,
+        marginTop: 8,
+        borderRadius: R.md,
+        background: C.surfaceAlt,
+        border: `1px dashed ${C.borderStrong}`,
+        color: C.muted,
+        ...T.caption,
+        cursor: "pointer",
+        overflow: "hidden",
+      }}
+    >
+      {photoEnCours === champ ? (
+        <Loader2 size={15} className="eb-spin" />
+      ) : (
+        <Camera size={15} />
+      )}
+      {url ? "Photo ajoutée · remplacer" : libelle}
+      <input
+        type="file"
+        accept="image/*"
+        style={{ display: "none" }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) envoyerPhoto(champ, f);
+          e.target.value = "";
+        }}
+      />
+    </label>
+  );
+
+  return (
+    <Sheet open onClose={onClose}>
+      <div style={{ padding: "6px 22px 22px" }}>
+        <div style={{ display: "flex", justifyContent: "flex-end" }}>
+          <IconButton label="Fermer" onClick={onClose}>
+            <X size={18} />
+          </IconButton>
+        </div>
+
+        <div style={{ ...T.overline, color: C.accent, marginBottom: 4 }}>
+          Confiance
+        </div>
+        <h2 style={{ ...T.h1, margin: "0 0 10px" }}>
+          Vérification guidée
+        </h2>
+
+        <div style={{ display: "flex", gap: 5, marginBottom: 16 }}>
+          {etapes.map((nom, i) => {
+            const actif = i === etape;
+            const fait = i < etape;
+            return (
+              <div
+                key={nom}
+                style={{
+                  flex: 1,
+                  height: 4,
+                  borderRadius: 999,
+                  background: actif
+                    ? C.accent
+                    : fait
+                      ? C.success
+                      : C.surfaceAlt,
+                }}
+                title={nom}
+              />
+            );
+          })}
+        </div>
+
+        <div style={{ ...T.overline, color: C.muted, marginBottom: 10 }}>
+          Étape {etape + 1} sur 4 · {etapes[etape]}
+        </div>
+
+        {etape === 0 && (
+          <>
+            <p style={{ ...T.small, color: C.muted, margin: "0 0 12px" }}>
+              Ta pièce d'identité reste privée : seuls les responsables de la
+              vérification peuvent la consulter.
+            </p>
+            <Select
+              label="Type de pièce"
+              value={form.typePiece}
+              onChange={(e) => maj("typePiece", e.target.value)}
+              style={{ marginBottom: 12 }}
+              selectStyle={{ height: 44 }}
+            >
+              {["CNIB", "Passeport", "Carte professionnelle", "Permis"].map(
+                (p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                )
+              )}
+            </Select>
+            <Field
+              label="Numéro de la pièce"
+              icon={<FileCheck size={16} />}
+              placeholder="Ex. B1234567"
+              value={form.numeroPiece}
+              onChange={(e) => maj("numeroPiece", e.target.value)}
+              inputStyle={{ height: 44 }}
+            />
+            {boutonPhoto(
+              "photoIdentite",
+              "Ajouter une photo de la pièce (facultatif)",
+              form.photoIdentite
+            )}
+          </>
+        )}
+
+        {etape === 1 && (
+          <>
+            <p style={{ ...T.small, color: C.muted, margin: "0 0 12px" }}>
+              Diplôme, attestation ou certificat professionnel. Facultatif si tu
+              as appris le métier sur le terrain.
+            </p>
+            <Field
+              label="Intitulé"
+              placeholder="Ex. Électricité bâtiment"
+              value={form.diplome}
+              onChange={(e) => maj("diplome", e.target.value)}
+              style={{ marginBottom: 12 }}
+              inputStyle={{ height: 44 }}
+            />
+            <Field
+              label="Établissement / centre de formation"
+              placeholder="Ex. CFPE Ouagadougou"
+              value={form.etablissement}
+              onChange={(e) => maj("etablissement", e.target.value)}
+              style={{ marginBottom: 12 }}
+              inputStyle={{ height: 44 }}
+            />
+            <Field
+              label="Année d'obtention"
+              type="number"
+              inputMode="numeric"
+              placeholder="Ex. 2019"
+              value={form.annee}
+              onChange={(e) => maj("annee", e.target.value)}
+              inputStyle={{ height: 44 }}
+            />
+            {boutonPhoto(
+              "photoDiplome",
+              "Ajouter une photo du diplôme (facultatif)",
+              form.photoDiplome
+            )}
+          </>
+        )}
+
+        {etape === 2 && (
+          <>
+            <p style={{ ...T.small, color: C.muted, margin: "0 0 12px" }}>
+              Décris ton expérience et donne des références de clients ou de
+              chantiers récents.
+            </p>
+            <Field
+              label="Années d'expérience"
+              type="number"
+              inputMode="numeric"
+              min="0"
+              max="60"
+              placeholder="Ex. 6"
+              value={form.annees}
+              onChange={(e) => maj("annees", e.target.value)}
+              style={{ marginBottom: 12 }}
+              inputStyle={{ height: 44 }}
+            />
+            <Field
+              label="Zones d'intervention"
+              placeholder="Ex. Ouagadougou, Koudougou"
+              value={form.zones}
+              onChange={(e) => maj("zones", e.target.value)}
+              style={{ marginBottom: 12 }}
+              inputStyle={{ height: 44 }}
+            />
+            <TextArea
+              label="Références (clients, chantiers)"
+              placeholder="Ex. Chantier villa 4 pièces à Ouaga 2000 — M. Kaboré, 70 00 00 00"
+              value={form.references}
+              onChange={(e) => maj("references", e.target.value.slice(0, 500))}
+            />
+          </>
+        )}
+
+        {etape === 3 && (
+          <>
+            <div
+              style={{
+                padding: "12px 14px",
+                borderRadius: R.md,
+                background: C.bg,
+                border: `1px solid ${C.border}`,
+                marginBottom: 12,
+              }}
+            >
+              {[
+                ["Membre", profil?.name || "—"],
+                ["Pièce", `${form.typePiece} · ${form.numeroPiece}`],
+                [
+                  "Diplôme",
+                  form.diplome
+                    ? `${form.diplome}${
+                        form.annee ? ` (${form.annee})` : ""
+                      }`
+                    : "Aucun (expérience)",
+                ],
+                ["Expérience", `${form.annees || 0} an(s)`],
+                ["Zones", form.zones || "—"],
+              ].map(([label, valeur]) => (
+                <div
+                  key={label}
+                  style={{ ...T.caption, color: C.textSoft, marginBottom: 4 }}
+                >
+                  <span style={{ color: C.faint }}>{label} : </span>
+                  {valeur}
+                </div>
+              ))}
+            </div>
+
+            <label
+              style={{
+                display: "flex",
+                alignItems: "flex-start",
+                gap: 8,
+                cursor: "pointer",
+                marginBottom: 4,
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={form.engagement}
+                onChange={(e) => maj("engagement", e.target.checked)}
+                style={{ marginTop: 2 }}
+              />
+              <span style={{ ...T.caption, color: C.muted }}>
+                Je certifie l'exactitude de ces informations et j'accepte la
+                charte de qualité ElecBurkina (travail soigné, devis clair,
+                respect du client).
+              </span>
+            </label>
+          </>
+        )}
+
+        {erreur && (
+          <div style={{ ...T.caption, color: C.danger, marginTop: 10 }}>
+            {erreur}
+          </div>
+        )}
+
+        <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
+          {etape > 0 && (
+            <Button
+              variant="secondary"
+              icon={<ArrowLeft size={16} />}
+              onClick={() => {
+                setErreur("");
+                setEtape((e) => Math.max(0, e - 1));
+              }}
+              style={{ width: 120 }}
+            >
+              Retour
+            </Button>
+          )}
+          {etape < 3 ? (
+            <Button full icon={<ChevronRight size={16} />} onClick={suivant}>
+              Continuer
+            </Button>
+          ) : (
+            <Button
+              variant="success"
+              full
+              loading={envoi}
+              icon={<FileCheck size={16} />}
+              onClick={envoyer}
+            >
+              Envoyer mon dossier
+            </Button>
+          )}
+        </div>
+      </div>
+    </Sheet>
   );
 }
 
