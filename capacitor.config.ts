@@ -10,6 +10,13 @@ const config: CapacitorConfig = {
       // le plugin sert uniquement à ouvrir la fenêtre Google native.
       skipNativeAuth: true,
       providers: ['google.com']
+    },
+    CapacitorUpdater: {
+      // Mises à jour « à chaud » pilotées par l'application elle-même :
+      // on télécharge le paquet depuis GitHub puis on recharge l'interface.
+      // Aucune communication avec le cloud Capgo.
+      autoUpdate: false,
+      statsUrl: ''
     }
   }
 };

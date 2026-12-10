@@ -38,6 +38,12 @@ jobs:
       - name: Build React app
         run: npm run build
 
+      - name: Package web bundle for in-app update
+        run: |
+          cd build
+          zip -qr ../www.zip .
+          cd ..
+
       - name: Sync Capacitor
         run: npx cap sync android
 
@@ -71,5 +77,6 @@ jobs:
         run: |
           gh release create "v1.0.${{ github.run_number }}" \
             android/app/build/outputs/apk/release/app-release.apk \
+            www.zip \
             --title "ElecBurkina 1.0.${{ github.run_number }}" \
             --notes "Build automatique - commit ${{ github.sha }}"

@@ -99,10 +99,13 @@ import {
 } from "./client/helpers";
 import {
   checkForUpdate,
+  checkBundleUpdate,
   fetchLatestRelease,
   publishVersion,
   openUpdate
 } from "./update";
+import { Capacitor } from "@capacitor/core";
+import { App as AppNative } from "@capacitor/app";
 import {
   C,
   T,
@@ -180,6 +183,8 @@ export default function App() {
   const [commentInputs, setCommentInputs] = useState({});
   const [updateInfo, setUpdateInfo] = useState(null);
   const [updateHidden, setUpdateHidden] = useState(false);
+  const [otaProgress, setOtaProgress] = useState(null);
+  const majEnCoursRef = useRef(false);
   const [ghRelease, setGhRelease] = useState(null);
   const [publishing, setPublishing] = useState(false);
   const [search, setSearch] = useState("");
@@ -308,8 +313,46 @@ export default function App() {
     );
   }, [user]);
 
+  // Mise à jour « à chaud » : si l'administrateur a publié un nouveau
+  // paquet web, on le télécharge (barre de progression) puis on relance
+  // l'interface automatiquement. Aucune installation d'APK n'est alors
+  // nécessaire pour les changements d'interface ou de logique.
+  const verifierMiseAJour = async () => {
+    if (majEnCoursRef.current) return;
+    majEnCoursRef.current = true;
+    try {
+      const bundle = await checkBundleUpdate((pct) => setOtaProgress(pct));
+      if (bundle) return; // l'interface redémarre avec le nouveau paquet
+      setOtaProgress(null);
+      const next = await checkForUpdate().catch(() => null);
+      setUpdateInfo(next);
+    } finally {
+      majEnCoursRef.current = false;
+    }
+  };
+
   useEffect(() => {
-    checkForUpdate().then(setUpdateInfo).catch(() => {});
+    verifierMiseAJour();
+
+    // Au retour au premier plan, on revérifie : une mise à jour publiée
+    // pendant que l'application était en arrière-plan s'applique aussitôt.
+    let handle = null;
+    if (Capacitor.isNativePlatform()) {
+      AppNative.addListener("appStateChange", ({ isActive }) => {
+        if (isActive) verifierMiseAJour();
+      })
+        .then((h) => {
+          handle = h;
+        })
+        .catch(() => {});
+    }
+    return () => {
+      try {
+        handle?.remove();
+      } catch (e) {
+        // ignore
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -979,11 +1022,8 @@ export default function App() {
         body: `ElecBurkina ${ghRelease.latestVersionName} est disponible.`,
         data: { version: ghRelease.latestVersionName },
       });
-      const next = await checkForUpdate();
-      if (next) {
-        setUpdateHidden(false);
-        setUpdateInfo(next);
-      }
+      setGhRelease(null);
+      await verifierMiseAJour();
     } catch (e) {
       showNotif("Publication impossible", "error");
     } finally {
@@ -1220,19 +1260,24 @@ export default function App() {
     />
   ) : null;
 
+  const barreMaj =
+    otaProgress != null ? <BarreMiseAJour percent={otaProgress} /> : null;
+
   /* ---------------- états plein écran ---------------- */
 
   if (loading) {
     return (
-      <div
-        style={{
-          ...LAYOUT.app,
-          display: "grid",
-          placeItems: "center",
-          minHeight: "100vh",
-        }}
-      >
-        <div style={{ textAlign: "center" }}>
+      <>
+        {barreMaj}
+        <div
+          style={{
+            ...LAYOUT.app,
+            display: "grid",
+            placeItems: "center",
+            minHeight: "100vh",
+          }}
+        >
+          <div style={{ textAlign: "center" }}>
           <div className="eb-pulse" style={{ display: "inline-block" }}>
             <Logo size={62} glow />
           </div>
@@ -1247,15 +1292,18 @@ export default function App() {
           >
             Chargement
           </div>
+          </div>
         </div>
-      </div>
+      </>
     );
   }
 
   if (lightbox) {
     return (
-      <div
-        onClick={() => setLightbox(null)}
+      <>
+        {barreMaj}
+        <div
+          onClick={() => setLightbox(null)}
         style={{
           position: "fixed",
           inset: 0,
@@ -1287,13 +1335,15 @@ export default function App() {
             <X size={20} />
           </IconButton>
         </div>
-      </div>
+        </div>
+      </>
     );
   }
 
   if (!user || !profile) {
     return (
       <>
+        {barreMaj}
         {notification && <Toast n={notification} />}
         <AuthScreen
           loginData={loginData}
@@ -1311,16 +1361,18 @@ export default function App() {
 
   if (!profile.approved) {
     return (
-      <div
-        style={{
-          ...LAYOUT.app,
-          display: "grid",
-          placeItems: "center",
-          minHeight: "100vh",
-          padding: 24,
-        }}
-      >
-        {notification && <Toast n={notification} />}
+      <>
+        {barreMaj}
+        <div
+          style={{
+            ...LAYOUT.app,
+            display: "grid",
+            placeItems: "center",
+            minHeight: "100vh",
+            padding: 24,
+          }}
+        >
+          {notification && <Toast n={notification} />}
         <Card style={{ maxWidth: 380, width: "100%", padding: 28, textAlign: "center" }}>
           <div
             style={{
@@ -1347,7 +1399,8 @@ export default function App() {
           </Button>
         </Card>
         {updateModal}
-      </div>
+        </div>
+      </>
     );
   }
 
@@ -1474,6 +1527,7 @@ export default function App() {
 
   return (
     <div style={{ ...LAYOUT.app, display: "flex", justifyContent: "center" }}>
+      {barreMaj}
       {notification && <Toast n={notification} />}
       {updateModal}
 
@@ -2491,7 +2545,11 @@ export default function App() {
                 </div>
                 <p style={{ ...T.small, color: C.muted, margin: "0 0 12px" }}>
                   Publie la dernière version construite par GitHub Actions. Les
-                  téléphones verront une proposition de mise à jour.
+                  téléphones à jour installent le nouveau contenu{" "}
+                  <strong style={{ color: C.textSoft }}>sans rien installer</strong>{" "}
+                  : le téléchargement se fait dans l'app, avec une barre de
+                  progression, puis l'interface redémarre seule. Une APK n'est
+                  proposée que si la version ajoute des éléments natifs.
                 </p>
 
                 {ghRelease ? (
@@ -2511,7 +2569,16 @@ export default function App() {
                       <span style={{ ...T.small, color: C.textSoft }}>
                         Version prête
                       </span>
-                      <Badge tone="accent">{ghRelease.latestVersionName}</Badge>
+                      <div style={{ display: "flex", gap: 6 }}>
+                        {ghRelease.bundleUrl ? (
+                          <Badge tone="success" icon={<Zap size={10} />}>
+                            Instantanée
+                          </Badge>
+                        ) : (
+                          <Badge tone="neutral">APK</Badge>
+                        )}
+                        <Badge tone="accent">{ghRelease.latestVersionName}</Badge>
+                      </div>
                     </div>
                     <Button
                       variant="success"
@@ -5029,6 +5096,87 @@ function AuthScreen({
             Tester la démo locale (sans compte)
           </button>
         )}
+      </div>
+    </div>
+  );
+}
+
+/* ================================================================== */
+/* Barre de mise à jour à chaud (OTA)                                  */
+/* ================================================================== */
+
+function BarreMiseAJour({ percent = 0 }) {
+  const pct = Math.max(0, Math.min(100, Math.round(percent)));
+  return (
+    <div
+      style={{
+        position: "fixed",
+        top: 0,
+        left: "50%",
+        transform: "translateX(-50%)",
+        width: "100%",
+        maxWidth: 540,
+        zIndex: 9000,
+        background: "rgba(10,16,28,0.97)",
+        backdropFilter: "blur(14px)",
+        borderBottom: `1px solid ${C.border}`,
+        boxShadow: SHADOW.raised,
+        padding: "10px 14px 9px",
+        paddingTop: "max(10px, env(safe-area-inset-top))",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+          marginBottom: 7,
+        }}
+      >
+        <span
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 6,
+            ...T.caption,
+            color: C.textSoft,
+            fontWeight: 700,
+          }}
+        >
+          <RefreshCw
+            size={13}
+            style={{
+              color: C.accent,
+              animation: "eb-spin 1.1s linear infinite",
+            }}
+          />
+          Mise à jour d'ElecBurkina…
+        </span>
+        <span style={{ ...T.caption, color: C.accent, fontWeight: 800 }}>
+          {pct}%
+        </span>
+      </div>
+      <div
+        style={{
+          height: 6,
+          borderRadius: 999,
+          background: C.surfaceAlt,
+          overflow: "hidden",
+        }}
+      >
+        <div
+          style={{
+            width: `${pct}%`,
+            height: "100%",
+            borderRadius: 999,
+            background: "linear-gradient(90deg, #2563eb, #4f8ef7, #f59e0b)",
+            transition: "width .25s ease",
+          }}
+        />
+      </div>
+      <div style={{ ...T.caption, color: C.faint, marginTop: 6 }}>
+        L'application redémarre automatiquement à la fin, sans installation.
       </div>
     </div>
   );
