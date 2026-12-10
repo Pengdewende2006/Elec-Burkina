@@ -21,6 +21,33 @@ Application pour électricien
 - **Filtres annuaire** : les membres se filtrent par ville et par spécialité en
   plus de la recherche texte.
 
+## Publications et mises à jour
+
+Chaque envoi sur `main` déclenche le workflow *Build Android APK*, qui :
+
+1. construit l'interface (`build/`) et l'archive en `www.zip` ;
+2. archive ce paquet web et l'APK signée dans une release GitHub
+   `v1.0.<numéro de build>`.
+
+Dans l'onglet **Admin → Mise à jour de l'app**, le bouton *Publier cette
+version* enregistre la release dans `appConfig/version`. Les téléphones
+récupèrent ensuite :
+
+- **le paquet web** (`bundleUrl`) : téléchargé dans l'application avec une
+  barre de progression, puis l'interface redémarre seule — aucune
+  installation à faire ;
+- **l'APK** (`apkUrl`) : uniquement si la version contient des changements
+  natifs (nouveau module, nouvelle permission), signalés par
+  `minNativeCode` dans `appConfig/version`.
+
+La toute première APK embarquant le module de mise à jour à chaud
+(`@capgo/capacitor-updater`) doit être installée manuellement une seule
+fois ; ensuite, les évolutions de l'interface arrivent automatiquement.
+
+Si un paquet web ne démarre pas, le module de mise à jour revient tout seul
+à la version précédente au lancement suivant (`notifyAppReady` dans
+`src/index.js`).
+
 ## Tests des règles Firestore
 
 Les règles de sécurité de `firestore.rules` sont vérifiées automatiquement
