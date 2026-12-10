@@ -91,6 +91,14 @@ celle de `www.zip` et l'inscrit dans les notes de la release
 ne peut pas être téléchargée : il faut la republier depuis une application
 1.0.60 ou plus récente.
 
+**Anciens téléphones (APK 1.0.55 à 1.0.59)** : leur code web ne transmet pas
+encore cette empreinte, donc la mise à jour à chaud y échoue. Pour ne pas
+les laisser bloqués, chaque publication fixe `minNativeCode` à **60 au
+minimum** : ces téléphones reçoivent la fenêtre habituelle « nouvelle
+version disponible » et installent l'APK une seule fois. Le compte, les
+messages et les données sont conservés (même application, même signature).
+Une fois en 1.0.60 ou plus, les mises à jour redeviennent automatiques.
+
 ## Tests des règles Firestore
 
 Les règles de sécurité de `firestore.rules` sont vérifiées automatiquement

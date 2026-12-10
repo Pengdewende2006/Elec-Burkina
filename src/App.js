@@ -108,7 +108,8 @@ import {
   diagnosticMiseAJour,
   fetchLatestRelease,
   publishVersion,
-  openUpdate
+  openUpdate,
+  PREMIERE_VERSION_CHECKSUM
 } from "./update";
 import { Capacitor } from "@capacitor/core";
 import { App as AppNative } from "@capacitor/app";
@@ -3027,6 +3028,11 @@ export default function App() {
                     >
                       Publier cette version
                     </Button>
+                    <p style={{ ...T.caption, color: C.faint, margin: "8px 0 0" }}>
+                      APK minimale 1.0.{PREMIERE_VERSION_CHECKSUM} : les
+                      téléphones plus anciens recevront l'invitation à installer
+                      l'APK une dernière fois.
+                    </p>
                   </>
                 ) : (
                   <Button
@@ -6701,6 +6707,11 @@ function EspaceResponsable({
                 >
                   Publier cette version
                 </Button>
+                <p style={{ ...T.caption, color: C.faint, margin: "8px 0 0" }}>
+                  APK minimale 1.0.{PREMIERE_VERSION_CHECKSUM} : les téléphones
+                  plus anciens recevront l'invitation à installer l'APK une
+                  dernière fois.
+                </p>
               </>
             ) : (
               <Button

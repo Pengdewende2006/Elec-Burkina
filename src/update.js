@@ -36,6 +36,11 @@ function versionPaquet(bundle) {
 // il faut encore passer par une installation manuelle.
 export const PREMIERE_VERSION_OTA = 55;
 
+// Première APK dont le code web transmet la somme de contrôle SHA-256
+// exigée par le module. En dessous, le téléchargement à chaud échoue :
+// ces téléphones doivent installer une APK (invitation dans l'application).
+export const PREMIERE_VERSION_CHECKSUM = 60;
+
 /**
  * Vrai si cette version native sait appliquer les paquets web à chaud.
  */
@@ -397,6 +402,15 @@ export async function fetchLatestRelease() {
  *   téléchargent le paquet web et se mettent à jour sans installation.
  */
 export async function publishVersion(release) {
+  // Une APK antérieure à 1.0.60 ne sait pas transmettre la somme de
+  // contrôle : même si le paquet web est publié, son téléchargement
+  // échouera. On impose donc cette version native minimale à chaque
+  // publication, pour que ces téléphones reçoivent l'invitation APK.
+  const minimum = Math.max(
+    Number(release.minNativeCode) || 0,
+    PREMIERE_VERSION_CHECKSUM
+  );
+
   await setDoc(VERSION_DOC, {
     latestVersionCode: Number(release.latestVersionCode),
     latestVersionName: String(release.latestVersionName),
@@ -406,7 +420,7 @@ export async function publishVersion(release) {
     bundleVersion: Number(release.latestVersionCode),
     bundleUrl: String(release.bundleUrl || ""),
     bundleChecksum: String(release.bundleChecksum || "").toLowerCase(),
-    minNativeCode: Number(release.minNativeCode) || 0,
+    minNativeCode: minimum,
     publishedAt: serverTimestamp(),
   });
 }
