@@ -158,6 +158,11 @@ export async function checkBundleUpdate(onProgress) {
   const cible = Number(data.bundleVersion) || 0;
   if (!data.bundleUrl || !cible) return null;
 
+  // Le module natif exige l'empreinte SHA-256 du paquet : sans elle, il
+  // refuse le téléchargement (« Checksum required »). L'empreinte est
+  // calculée par le workflow et recopiée par « Publier cette version ».
+  const checksum = String(data.bundleChecksum || "").toLowerCase();
+
   const installed = await getInstalledVersion();
   const codeNatif = installed?.code || 0;
 
@@ -179,6 +184,13 @@ export async function checkBundleUpdate(onProgress) {
     // Le téléphone exécute déjà le dernier contenu : une éventuelle erreur
     // précédente n'a plus lieu d'être affichée.
     effacerErreurOta();
+    return null;
+  }
+
+  if (!/^[a-f0-9]{64}$/.test(checksum)) {
+    enregistrerErreurOta(
+      "Cette version n'a pas de somme de contrôle SHA-256 publiée. Republie-la depuis l'application 1.0.60 ou plus récente."
+    );
     return null;
   }
 
@@ -206,6 +218,7 @@ export async function checkBundleUpdate(onProgress) {
         const bundle = await CapacitorUpdater.download({
           url: String(data.bundleUrl),
           version: `1.0.${cible}`,
+          checksum,
         });
         onProgress?.(100);
         // Mémorisé avant `set` : `set` détruit le contexte JavaScript.
@@ -359,11 +372,18 @@ export async function fetchLatestRelease() {
     );
   }
 
+  // Le workflow inscrit l'empreinte du paquet dans les notes de release
+  // (« SHA256: … »). Le module de mise à jour l'exige pour télécharger.
+  const empreinte = /sha-?256\s*[:=]\s*([a-f0-9]{64})/i.exec(
+    `${rel.body || ""}\n${rel.name || ""}`
+  );
+
   return {
     latestVersionCode: Number(match[1]),
     latestVersionName: rel.tag_name.replace(/^v/, ""),
     apkUrl: asset.browser_download_url,
     bundleUrl: bundle.browser_download_url,
+    bundleChecksum: empreinte ? empreinte[1].toLowerCase() : "",
     notes: rel.name || "",
     mandatory: false,
   };
@@ -385,6 +405,7 @@ export async function publishVersion(release) {
     mandatory: Boolean(release.mandatory),
     bundleVersion: Number(release.latestVersionCode),
     bundleUrl: String(release.bundleUrl || ""),
+    bundleChecksum: String(release.bundleChecksum || "").toLowerCase(),
     minNativeCode: Number(release.minNativeCode) || 0,
     publishedAt: serverTimestamp(),
   });

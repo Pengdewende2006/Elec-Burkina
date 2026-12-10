@@ -75,8 +75,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          HASH=$(sha256sum www.zip | awk '{print $1}')
+          echo "SHA-256 du paquet web : $HASH"
           gh release create "v1.0.${{ github.run_number }}" \
             android/app/build/outputs/apk/release/app-release.apk \
             www.zip \
             --title "ElecBurkina 1.0.${{ github.run_number }}" \
-            --notes "Build automatique - commit ${{ github.sha }}"
+            --notes "Build automatique - commit ${{ github.sha }} · SHA256: $HASH"

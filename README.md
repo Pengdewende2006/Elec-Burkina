@@ -83,6 +83,14 @@ propagation GitHub juste après la publication). Le bloc **Sur ce téléphone**
 le téléphone est en retard, un bouton *Réessayer la mise à jour*. Une erreur
 déjà résolue n'est plus affichée.
 
+**Somme de contrôle obligatoire** : le module `@capgo/capacitor-updater`
+refuse un téléchargement sans empreinte SHA-256. Le workflow calcule donc
+celle de `www.zip` et l'inscrit dans les notes de la release
+(`SHA256: …`) ; *Publier cette version* la recopie dans
+`appConfig/version.bundleChecksum`. Une version publiée sans cette empreinte
+ne peut pas être téléchargée : il faut la republier depuis une application
+1.0.60 ou plus récente.
+
 ## Tests des règles Firestore
 
 Les règles de sécurité de `firestore.rules` sont vérifiées automatiquement
