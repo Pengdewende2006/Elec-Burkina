@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Zap,
   Wrench,
@@ -18,6 +18,9 @@ import {
   Loader2,
   Star,
   Flag,
+  Camera,
+  Check,
+  FileText,
 } from "lucide-react";
 import { C, T, R, timeAgo } from "../theme";
 import {
@@ -78,6 +81,480 @@ function LienSignaler({ onClick }) {
     >
       <Flag size={11} /> Signaler
     </button>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Suivi de l'intervention, devis et photos avant / après              */
+/* ------------------------------------------------------------------ */
+
+const ETAPES_SUIVI = [
+  { id: "acceptee", label: "Acceptée" },
+  { id: "en_route", label: "En route" },
+  { id: "sur_place", label: "Sur place" },
+  { id: "terminee", label: "Terminée" },
+];
+
+function indiceEtape(demande) {
+  if (demande.statut === "terminee" || demande.etape === "terminee") return 3;
+  if (demande.statut !== "acceptee") return -1;
+  const trouve = ETAPES_SUIVI.findIndex(
+    (e) => e.id === (demande.etape || "acceptee")
+  );
+  return trouve >= 0 ? trouve : 0;
+}
+
+// Frise « Acceptée → En route → Sur place → Terminée ».
+function SuiviEtapes({ demande }) {
+  const indice = indiceEtape(demande);
+  if (indice < 0) return null;
+  return (
+    <div style={{ marginTop: 10 }}>
+      <div style={{ display: "flex", alignItems: "center" }}>
+        {ETAPES_SUIVI.map((etape, i) => (
+          <div key={etape.id} style={{ display: "contents" }}>
+            <span
+              style={{
+                width: 19,
+                height: 19,
+                borderRadius: "50%",
+                flexShrink: 0,
+                display: "grid",
+                placeItems: "center",
+                background: i <= indice ? C.accent : C.surfaceAlt,
+                border: `1px solid ${
+                  i <= indice ? C.accent : C.border
+                }`,
+                color: i <= indice ? C.onAccent : C.faint,
+                fontSize: 10,
+                fontWeight: 800,
+              }}
+            >
+              {i < indice ? <Check size={11} /> : i + 1}
+            </span>
+            {i < ETAPES_SUIVI.length - 1 && (
+              <span
+                style={{
+                  flex: 1,
+                  height: 2,
+                  margin: "0 3px",
+                  background: i < indice ? C.accent : C.border,
+                }}
+              />
+            )}
+          </div>
+        ))}
+      </div>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          marginTop: 5,
+          gap: 2,
+        }}
+      >
+        {ETAPES_SUIVI.map((etape, i) => (
+          <span
+            key={etape.id}
+            style={{
+              ...T.caption,
+              fontSize: 9.5,
+              flex: 1,
+              textAlign: i === 0 ? "left" : i === 3 ? "right" : "center",
+              color: i <= indice ? C.textSoft : C.faint,
+              fontWeight: i === indice ? 700 : 500,
+            }}
+          >
+            {etape.label}
+          </span>
+        ))}
+      </div>
+      {demande.etapeAt && (
+        <div style={{ ...T.caption, color: C.faint, marginTop: 5 }}>
+          {demande.statut === "terminee" || demande.etape === "terminee"
+            ? "Terminée"
+            : "Dernière étape"}{" "}
+          {timeAgo(demande.etapeAt)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Devis affiché au client : validation ou résultat de sa réponse.
+function DevisClient({ demande, onAccepter, onRefuser }) {
+  const [envoi, setEnvoi] = useState("");
+  if (!demande.devisStatut) return null;
+  const propose = demande.devisStatut === "propose";
+  const accepte = demande.devisStatut === "accepte";
+  const montant = formatFCFA(demande.devisMontant);
+  const repondre = async (ok) => {
+    setEnvoi(ok ? "accepte" : "refuse");
+    try {
+      if (ok) await onAccepter?.(demande);
+      else await onRefuser?.(demande);
+    } finally {
+      setEnvoi("");
+    }
+  };
+  return (
+    <div
+      style={{
+        marginTop: 10,
+        padding: 11,
+        borderRadius: R.md,
+        background: propose
+          ? C.accentSoft
+          : accepte
+            ? C.successSoft
+            : C.surfaceAlt,
+        border: `1px solid ${
+          propose ? C.accentBorder : accepte ? C.success : C.border
+        }`,
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        <FileText
+          size={13}
+          style={{ color: propose ? C.accent : accepte ? C.success : C.muted }}
+        />
+        <span style={{ ...T.smallStrong, color: C.text, flex: 1 }}>
+          {propose
+            ? "Devis à valider"
+            : accepte
+              ? "Devis accepté"
+              : "Devis refusé"}
+        </span>
+        {montant && (
+          <Badge tone={propose ? "accent" : accepte ? "success" : "neutral"}>
+            {montant}
+          </Badge>
+        )}
+      </div>
+      {demande.devisTexte && (
+        <p style={{ ...T.caption, color: C.textSoft, margin: "7px 0 0" }}>
+          {demande.devisTexte}
+        </p>
+      )}
+      {propose && (
+        <div style={{ display: "flex", gap: 8, marginTop: 9 }}>
+          <Button
+            variant="success"
+            size="sm"
+            full
+            loading={envoi === "accepte"}
+            onClick={() => repondre(true)}
+          >
+            Accepter
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            full
+            loading={envoi === "refuse"}
+            onClick={() => repondre(false)}
+          >
+            Refuser
+          </Button>
+        </div>
+      )}
+      {accepte && (
+        <div style={{ ...T.caption, color: C.muted, marginTop: 6 }}>
+          Suivez l'avancement de l'intervention ci-dessous.
+        </div>
+      )}
+      {!propose && !accepte && (
+        <div style={{ ...T.caption, color: C.muted, marginTop: 6 }}>
+          L'électricien peut proposer un nouveau devis ou vous écrire.
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Ajout et retrait de photos avant / après (l'électricien attribué).
+function PhotosSuivi({
+  titre,
+  photos,
+  onAjouter,
+  onRetirer,
+  uploadPhoto,
+  lectureSeule = false,
+}) {
+  const [envoi, setEnvoi] = useState(false);
+  const [erreur, setErreur] = useState("");
+  const inputRef = useRef(null);
+  const liste = (photos || []).filter(Boolean).slice(0, 3);
+  const peutAjouter =
+    !lectureSeule && onAjouter && uploadPhoto && liste.length < 3;
+
+  if (liste.length === 0 && !peutAjouter) return null;
+
+  const choisir = async (e) => {
+    const fichiers = Array.from(e.target.files || []);
+    if (e.target) e.target.value = "";
+    if (fichiers.length === 0) return;
+    if (liste.length + fichiers.length > 3) {
+      setErreur("Maximum 3 photos.");
+      return;
+    }
+    setEnvoi(true);
+    setErreur("");
+    try {
+      await onAjouter(fichiers);
+    } catch {
+      setErreur("Envoi impossible. Réessayez.");
+    } finally {
+      setEnvoi(false);
+    }
+  };
+
+  return (
+    <div style={{ marginTop: 10 }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          marginBottom: 6,
+        }}
+      >
+        <span
+          style={{
+            ...T.label,
+            color: C.muted,
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 5,
+          }}
+        >
+          <Camera size={12} /> {titre}
+          {liste.length > 0 ? ` · ${liste.length}/3` : ""}
+        </span>
+        {peutAjouter && (
+          <>
+            <input
+              ref={inputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              onChange={choisir}
+              style={{ display: "none" }}
+            />
+            <button
+              type="button"
+              className="eb-btn"
+              disabled={envoi}
+              onClick={() => inputRef.current?.click()}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 4,
+                padding: "4px 9px",
+                borderRadius: R.pill,
+                background: C.accentSoft,
+                border: `1px solid ${C.accentBorder}`,
+                color: C.accent,
+                ...T.caption,
+                fontWeight: 700,
+                cursor: envoi ? "wait" : "pointer",
+              }}
+            >
+              {envoi ? (
+                <Loader2 size={12} className="eb-spin" />
+              ) : (
+                <ImagePlus size={12} />
+              )}
+              {envoi ? "Envoi…" : "Ajouter"}
+            </button>
+          </>
+        )}
+      </div>
+      {liste.length > 0 && (
+        <div style={{ display: "flex", gap: 6 }}>
+          {liste.map((url, i) => (
+            <div key={`${url}-${i}`} style={{ flex: 1, position: "relative" }}>
+              <a href={url} target="_blank" rel="noreferrer">
+                <img
+                  src={url}
+                  alt={`${titre} ${i + 1}`}
+                  loading="lazy"
+                  style={{
+                    width: "100%",
+                    height: 68,
+                    objectFit: "cover",
+                    borderRadius: R.sm,
+                    border: `1px solid ${C.border}`,
+                    display: "block",
+                  }}
+                />
+              </a>
+              {!lectureSeule && onRetirer && (
+                <button
+                  type="button"
+                  className="eb-btn"
+                  aria-label="Retirer la photo"
+                  onClick={() => onRetirer(url)}
+                  style={{
+                    position: "absolute",
+                    top: 3,
+                    right: 3,
+                    width: 20,
+                    height: 20,
+                    borderRadius: "50%",
+                    background: "rgba(4,7,13,0.8)",
+                    border: "1px solid rgba(255,255,255,0.2)",
+                    color: "#fff",
+                    display: "grid",
+                    placeItems: "center",
+                    cursor: "pointer",
+                    padding: 0,
+                  }}
+                >
+                  <XCircle size={12} />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {erreur && (
+        <div style={{ ...T.caption, color: C.danger, marginTop: 5 }}>
+          {erreur}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Preuve visuelle de l'intervention pour le client.
+function PhotosAvantApres({ demande }) {
+  const avant = (demande.photosAvant || []).filter(Boolean);
+  const apres = (demande.photosApres || []).filter(Boolean);
+  if (avant.length === 0 && apres.length === 0) return null;
+  return (
+    <div
+      style={{
+        marginTop: 10,
+        paddingTop: 9,
+        borderTop: `1px solid ${C.border}`,
+      }}
+    >
+      <PhotosSuivi titre="Photos avant" photos={avant} lectureSeule />
+      <PhotosSuivi titre="Photos après" photos={apres} lectureSeule />
+    </div>
+  );
+}
+
+// Formulaire de devis (électricien attribué).
+function DevisSheet({ demande, onClose, onEnvoyer }) {
+  const [montant, setMontant] = useState("");
+  const [texte, setTexte] = useState("");
+  const [envoi, setEnvoi] = useState(false);
+  const [erreur, setErreur] = useState("");
+
+  useEffect(() => {
+    if (!demande) return;
+    setMontant(demande.devisMontant ? String(demande.devisMontant) : "");
+    setTexte(demande.devisTexte || "");
+    setErreur("");
+    setEnvoi(false);
+  }, [demande]);
+
+  if (!demande) return null;
+
+  const envoyer = async () => {
+    const valeur = Number(String(montant).replace(/\D/g, ""));
+    if (!valeur) {
+      setErreur("Indiquez le montant proposé.");
+      return;
+    }
+    setEnvoi(true);
+    setErreur("");
+    const ok = await onEnvoyer(demande, { montant: valeur, texte });
+    setEnvoi(false);
+    if (ok !== false) onClose();
+  };
+
+  return (
+    <Sheet open onClose={onClose}>
+      <div style={{ padding: "10px 18px 18px" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 9,
+            marginBottom: 4,
+          }}
+        >
+          <span
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: 10,
+              background: C.accentSoft,
+              border: `1px solid ${C.accentBorder}`,
+              color: C.accent,
+              display: "grid",
+              placeItems: "center",
+            }}
+          >
+            <FileText size={17} />
+          </span>
+          <div>
+            <div style={{ ...T.h3, color: C.text }}>Proposer un devis</div>
+            <div style={{ ...T.caption, color: C.faint }}>
+              {demande.clientName || "Client"} ·{" "}
+              {[demande.quartier, demande.ville].filter(Boolean).join(", ")}
+            </div>
+          </div>
+        </div>
+        <p style={{ ...T.small, color: C.muted, margin: "10px 0 14px" }}>
+          Le client doit accepter ce montant avant le début des travaux.
+          Précisez ce qui est inclus (main-d'œuvre, pièces, déplacement…).
+        </p>
+        <Field
+          label="Montant proposé (FCFA)"
+          inputMode="numeric"
+          placeholder="Ex. 25 000"
+          value={montant}
+          onChange={(e) => setMontant(e.target.value)}
+        />
+        <TextArea
+          label="Détail du devis (facultatif)"
+          placeholder="Main-d'œuvre, pièces, délai prévu…"
+          value={texte}
+          maxLength={500}
+          onChange={(e) => setTexte(e.target.value)}
+          style={{ marginTop: 12 }}
+        />
+        {erreur && (
+          <div style={{ ...T.caption, color: C.danger, marginTop: 8 }}>
+            {erreur}
+          </div>
+        )}
+        <Button
+          full
+          size="lg"
+          icon={<FileText size={16} />}
+          loading={envoi}
+          onClick={envoyer}
+          style={{ marginTop: 10 }}
+        >
+          Envoyer le devis
+        </Button>
+        <Button
+          full
+          variant="ghost"
+          size="sm"
+          onClick={onClose}
+          style={{ marginTop: 6 }}
+        >
+          Annuler
+        </Button>
+      </div>
+    </Sheet>
   );
 }
 
@@ -879,6 +1356,8 @@ export function DemandesClient({
   onMessage,
   onOpenProfile,
   onSignaler,
+  onAccepterDevis,
+  onRefuserDevis,
   onNew,
 }) {
   return (
@@ -979,6 +1458,18 @@ export function DemandesClient({
                   </Badge>
                 )}
               </div>
+
+              {d.statut !== "annulee" && (
+                <>
+                  <SuiviEtapes demande={d} />
+                  <DevisClient
+                    demande={d}
+                    onAccepter={onAccepterDevis}
+                    onRefuser={onRefuserDevis}
+                  />
+                  <PhotosAvantApres demande={d} />
+                </>
+              )}
 
               {onSignaler && d.statut !== "annulee" && (
                 <div style={{ display: "flex", justifyContent: "flex-end" }}>
@@ -1113,7 +1604,13 @@ export function InterventionsElectricien({
   onTerminer,
   onMessage,
   onSignaler,
+  onProposerDevis,
+  onEtape,
+  onAjouterPhotos,
+  onRetirerPhoto,
+  uploadPhoto,
 }) {
+  const [devisPour, setDevisPour] = useState(null);
   const ouvertes = trierDemandes(
     demandes.filter((d) => d.statut === "ouverte"),
     profil
@@ -1247,73 +1744,75 @@ export function InterventionsElectricien({
           text="Acceptez une demande pour la retrouver ici."
         />
       ) : (
-        mesInterventions.map((d) => (
-          <Card key={d.id} style={{ padding: 14, marginBottom: 10 }}>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 8,
-                marginBottom: 8,
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-                <Avatar name={d.clientName || "Client"} size={36} />
-                <div>
-                  <div style={{ ...T.smallStrong, color: C.text }}>
-                    {d.clientName || "Client"}
-                  </div>
-                  <div style={{ ...T.caption, color: C.faint }}>
-                    {[d.quartier, d.ville].filter(Boolean).join(", ")}
-                  </div>
-                </div>
-              </div>
-              <Badge tone="info">En cours</Badge>
-            </div>
-            <p style={{ ...T.small, color: C.textSoft, margin: "0 0 8px" }}>
-              {d.description}
-            </p>
-            <PhotosDemande photos={d.photos} />
-            {formatFCFA(d.budget) && (
-              <Badge tone="neutral" style={{ marginBottom: 8 }}>
-                Budget : {formatFCFA(d.budget)}
-              </Badge>
-            )}
-            {d.clientPhone && (
+        mesInterventions.map((d) => {
+          const etape = d.etape || "acceptee";
+          const devisEnAttente = d.devisStatut === "propose";
+          const travauxBloques =
+            devisEnAttente || d.devisStatut === "refuse";
+          const action =
+            etape === "acceptee"
+              ? { next: "en_route", label: "Je pars", icon: <Navigation size={14} /> }
+              : etape === "en_route"
+                ? {
+                    next: "sur_place",
+                    label: "Je suis sur place",
+                    icon: <MapPin size={14} />,
+                  }
+                : {
+                    next: "terminee",
+                    label: "Terminer",
+                    icon: <CheckCircle2 size={14} />,
+                  };
+          const badgeEtape =
+            ETAPES_SUIVI.find((e) => e.id === etape) || ETAPES_SUIVI[0];
+          return (
+            <Card key={d.id} style={{ padding: 14, marginBottom: 10 }}>
               <div
                 style={{
                   display: "flex",
                   alignItems: "center",
-                  gap: 10,
+                  justifyContent: "space-between",
+                  gap: 8,
                   marginBottom: 8,
-                  flexWrap: "wrap",
                 }}
               >
-                <a
-                  href={`tel:${d.clientPhone}`}
+                <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+                  <Avatar name={d.clientName || "Client"} size={36} />
+                  <div>
+                    <div style={{ ...T.smallStrong, color: C.text }}>
+                      {d.clientName || "Client"}
+                    </div>
+                    <div style={{ ...T.caption, color: C.faint }}>
+                      {[d.quartier, d.ville].filter(Boolean).join(", ")}
+                    </div>
+                  </div>
+                </div>
+                <Badge tone={etape === "sur_place" ? "success" : "info"}>
+                  {badgeEtape.label}
+                </Badge>
+              </div>
+              <p style={{ ...T.small, color: C.textSoft, margin: "0 0 8px" }}>
+                {d.description}
+              </p>
+              <PhotosDemande photos={d.photos} />
+              <SuiviEtapes demande={d} />
+              {formatFCFA(d.budget) && (
+                <Badge tone="neutral" style={{ margin: "8px 0" }}>
+                  Budget client : {formatFCFA(d.budget)}
+                </Badge>
+              )}
+              {d.clientPhone && (
+                <div
                   style={{
                     display: "flex",
                     alignItems: "center",
-                    gap: 6,
-                    ...T.caption,
-                    color: C.success,
-                    textDecoration: "none",
+                    gap: 10,
+                    marginBottom: 8,
+                    flexWrap: "wrap",
                   }}
                 >
-                  <Phone size={13} /> {d.clientPhone}
-                </a>
-                {lienWhatsApp(
-                  d.clientPhone,
-                  `Bonjour ${d.clientName || ""}, je suis votre électricien ElecBurkina pour votre demande.`
-                ) && (
                   <a
-                    href={lienWhatsApp(
-                      d.clientPhone,
-                      `Bonjour ${d.clientName || ""}, je suis votre électricien ElecBurkina pour votre demande.`
-                    )}
-                    target="_blank"
-                    rel="noreferrer"
+                    href={`tel:${d.clientPhone}`}
                     style={{
                       display: "flex",
                       alignItems: "center",
@@ -1321,42 +1820,210 @@ export function InterventionsElectricien({
                       ...T.caption,
                       color: C.success,
                       textDecoration: "none",
-                      fontWeight: 700,
                     }}
                   >
-                    <MessageCircle size={13} /> WhatsApp
+                    <Phone size={13} /> {d.clientPhone}
                   </a>
-                )}
-              </div>
-            )}
-            <div style={{ display: "flex", gap: 8 }}>
-              <Button
-                variant="secondary"
-                size="sm"
-                full
-                icon={<MessageCircle size={14} />}
-                onClick={() =>
-                  onMessage?.({
-                    id: d.clientId,
-                    name: d.clientName || "Client",
-                  })
+                  {lienWhatsApp(
+                    d.clientPhone,
+                    `Bonjour ${d.clientName || ""}, je suis votre électricien ElecBurkina pour votre demande.`
+                  ) && (
+                    <a
+                      href={lienWhatsApp(
+                        d.clientPhone,
+                        `Bonjour ${d.clientName || ""}, je suis votre électricien ElecBurkina pour votre demande.`
+                      )}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 6,
+                        ...T.caption,
+                        color: C.success,
+                        textDecoration: "none",
+                        fontWeight: 700,
+                      }}
+                    >
+                      <MessageCircle size={13} /> WhatsApp
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {/* Devis avant travaux */}
+              {d.devisStatut ? (
+                <div
+                  style={{
+                    marginTop: 4,
+                    padding: 10,
+                    borderRadius: R.md,
+                    background:
+                      d.devisStatut === "accepte"
+                        ? C.successSoft
+                        : d.devisStatut === "propose"
+                          ? C.accentSoft
+                          : C.surfaceAlt,
+                    border: `1px solid ${
+                      d.devisStatut === "accepte"
+                        ? C.success
+                        : d.devisStatut === "propose"
+                          ? C.accentBorder
+                          : C.border
+                    }`,
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <FileText size={13} style={{ color: C.muted }} />
+                    <span style={{ flex: 1, ...T.smallStrong, color: C.text }}>
+                      {d.devisStatut === "propose"
+                        ? "Devis envoyé — en attente du client"
+                        : d.devisStatut === "accepte"
+                          ? "Devis accepté"
+                          : "Devis refusé"}
+                    </span>
+                    {formatFCFA(d.devisMontant) && (
+                      <Badge
+                        tone={
+                          d.devisStatut === "accepte"
+                            ? "success"
+                            : d.devisStatut === "propose"
+                              ? "accent"
+                              : "neutral"
+                        }
+                      >
+                        {formatFCFA(d.devisMontant)}
+                      </Badge>
+                    )}
+                  </div>
+                  {d.devisTexte && (
+                    <p style={{ ...T.caption, color: C.textSoft, margin: "6px 0 0" }}>
+                      {d.devisTexte}
+                    </p>
+                  )}
+                  {d.devisStatut === "refuse" && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      full
+                      icon={<FileText size={13} />}
+                      onClick={() => setDevisPour(d)}
+                      style={{ marginTop: 8 }}
+                    >
+                      Proposer un nouveau devis
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  full
+                  icon={<FileText size={14} />}
+                  onClick={() => setDevisPour(d)}
+                  style={{ marginTop: 4 }}
+                >
+                  Proposer un devis
+                </Button>
+              )}
+
+              {/* Photos avant / après */}
+              <PhotosSuivi
+                titre="Photos avant"
+                photos={d.photosAvant}
+                uploadPhoto={uploadPhoto}
+                onAjouter={(fichiers) =>
+                  onAjouterPhotos?.(d, "photosAvant", fichiers)
                 }
-              >
-                Message
-              </Button>
-              <Button
-                variant="success"
-                size="sm"
-                full
-                icon={<CheckCircle2 size={14} />}
-                onClick={() => onTerminer?.(d)}
-              >
-                Terminer
-              </Button>
-            </div>
-          </Card>
-        ))
+                onRetirer={(url) => onRetirerPhoto?.(d, "photosAvant", url)}
+              />
+              <PhotosSuivi
+                titre="Photos après"
+                photos={d.photosApres}
+                uploadPhoto={uploadPhoto}
+                onAjouter={(fichiers) =>
+                  onAjouterPhotos?.(d, "photosApres", fichiers)
+                }
+                onRetirer={(url) => onRetirerPhoto?.(d, "photosApres", url)}
+              />
+
+              {travauxBloques && (
+                <div
+                  style={{
+                    ...T.caption,
+                    color: devisEnAttente ? C.accent : C.danger,
+                    margin: "9px 0 0",
+                  }}
+                >
+                  {devisEnAttente
+                    ? "En attente de la réponse du client au devis avant de partir."
+                    : "Devis refusé : proposez un nouveau montant avant de partir."}
+                </div>
+              )}
+              {etape === "sur_place" &&
+                (d.photosApres || []).length === 0 && (
+                  <div
+                    style={{
+                      ...T.caption,
+                      color: C.faint,
+                      margin: "9px 0 0",
+                    }}
+                  >
+                    Ajoutez si possible une photo « après » avant de clôturer.
+                  </div>
+                )}
+
+              <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  full
+                  icon={<MessageCircle size={14} />}
+                  onClick={() =>
+                    onMessage?.({
+                      id: d.clientId,
+                      name: d.clientName || "Client",
+                    })
+                  }
+                >
+                  Message
+                </Button>
+                <Button
+                  variant="success"
+                  size="sm"
+                  full
+                  icon={action.icon}
+                  disabled={travauxBloques}
+                  onClick={() =>
+                    action.next === "terminee"
+                      ? onTerminer?.(d)
+                      : onEtape?.(d, action.next)
+                  }
+                >
+                  {action.label}
+                </Button>
+              </div>
+              {etape !== "sur_place" && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  full
+                  disabled={travauxBloques}
+                  onClick={() => onTerminer?.(d)}
+                  style={{ marginTop: 4 }}
+                >
+                  Clôturer directement
+                </Button>
+              )}
+            </Card>
+          );
+        })
       )}
+      <DevisSheet
+        demande={devisPour}
+        onClose={() => setDevisPour(null)}
+        onEnvoyer={onProposerDevis}
+      />
     </div>
   );
 }

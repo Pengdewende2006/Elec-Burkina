@@ -422,8 +422,15 @@ service cloud.firestore {
           isSelf(resource.data.clientId)
           && resource.data.statut == 'acceptee'
           && request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['statut', 'updatedAt'])
+               .hasOnly(['statut', 'etape', 'etapeAt', 'updatedAt'])
           && request.resource.data.statut == 'terminee'
+          && (
+            !request.resource.data.keys().hasAny(['etape'])
+            || (
+              request.resource.data.etape == 'terminee'
+              && request.resource.data.etapeAt == request.time
+            )
+          )
         )
         || (
           // Le client note l'intervention terminée (une seule fois).
@@ -442,21 +449,110 @@ service cloud.firestore {
           resource.data.statut == 'ouverte'
           && request.auth.uid != resource.data.clientId
           && request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['statut', 'assignedTo', 'assignedToName', 'updatedAt'])
+               .hasOnly(['statut', 'assignedTo', 'assignedToName', 'etape', 'etapeAt', 'updatedAt'])
           && request.resource.data.statut == 'acceptee'
           && request.resource.data.assignedTo == request.auth.uid
           && request.resource.data.assignedToName is string
           && request.resource.data.assignedToName.size() <= 80
+          && (
+            !request.resource.data.keys().hasAny(['etape'])
+            || (
+              request.resource.data.etape == 'acceptee'
+              && request.resource.data.etapeAt == request.time
+            )
+          )
           && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'electricien'
           && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.approved == true
+        )
+        || (
+          // L'électricien attribué propose un devis avant les travaux.
+          isSelf(resource.data.assignedTo)
+          && resource.data.statut == 'acceptee'
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['devisMontant', 'devisTexte', 'devisStatut', 'devisAt', 'updatedAt'])
+          && request.resource.data.devisMontant is int
+          && request.resource.data.devisMontant > 0
+          && request.resource.data.devisMontant <= 10000000
+          && request.resource.data.devisTexte is string
+          && request.resource.data.devisTexte.size() <= 500
+          && request.resource.data.devisStatut == 'propose'
+          && request.resource.data.devisAt == request.time
+          && request.resource.data.updatedAt == request.time
+        )
+        || (
+          // Le client accepte ou refuse le devis proposé.
+          isSelf(resource.data.clientId)
+          && resource.data.statut == 'acceptee'
+          && resource.data.keys().hasAny(['devisStatut'])
+          && resource.data.devisStatut == 'propose'
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['devisStatut', 'devisReponseAt', 'updatedAt'])
+          && request.resource.data.devisStatut in ['accepte', 'refuse']
+          && request.resource.data.devisReponseAt == request.time
+          && request.resource.data.updatedAt == request.time
+        )
+        || (
+          // L'électricien attribué signale son avancement (en route, sur place).
+          isSelf(resource.data.assignedTo)
+          && resource.data.statut == 'acceptee'
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['etape', 'etapeAt', 'updatedAt'])
+          && request.resource.data.etape in ['en_route', 'sur_place']
+          && request.resource.data.etapeAt == request.time
+          && request.resource.data.updatedAt == request.time
+          && (
+            (
+              (
+                !resource.data.keys().hasAny(['etape'])
+                || resource.data.etape == 'acceptee'
+              )
+              && request.resource.data.etape == 'en_route'
+            )
+            || (
+              resource.data.keys().hasAny(['etape'])
+              && resource.data.etape == 'en_route'
+              && request.resource.data.etape == 'sur_place'
+            )
+          )
+        )
+        || (
+          // L'électricien attribué joint ses photos avant / après.
+          isSelf(resource.data.assignedTo)
+          && resource.data.statut == 'acceptee'
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['photosAvant', 'photosApres', 'updatedAt'])
+          && request.resource.data.updatedAt == request.time
+          && (
+            !request.resource.data.diff(resource.data).affectedKeys()
+                 .hasAny(['photosAvant'])
+            || (
+              request.resource.data.photosAvant is list
+              && request.resource.data.photosAvant.size() <= 3
+            )
+          )
+          && (
+            !request.resource.data.diff(resource.data).affectedKeys()
+                 .hasAny(['photosApres'])
+            || (
+              request.resource.data.photosApres is list
+              && request.resource.data.photosApres.size() <= 3
+            )
+          )
         )
         || (
           // L'électricien attribué clôture l'intervention.
           isSelf(resource.data.assignedTo)
           && resource.data.statut == 'acceptee'
           && request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['statut', 'updatedAt'])
+               .hasOnly(['statut', 'etape', 'etapeAt', 'updatedAt'])
           && request.resource.data.statut == 'terminee'
+          && (
+            !request.resource.data.keys().hasAny(['etape'])
+            || (
+              request.resource.data.etape == 'terminee'
+              && request.resource.data.etapeAt == request.time
+            )
+          )
         );
 
       allow delete: if isAdmin()

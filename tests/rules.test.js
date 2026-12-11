@@ -1059,6 +1059,209 @@ test("un électricien ne peut pas noter à la place du client", async () => {
   );
 });
 
+/* ------------------- Devis, suivi et photos avant/après ------------------- */
+
+async function seedDemandeAcceptee(extra = {}) {
+  await seedClientEtDemande();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await updateDoc(doc(ctx.firestore(), "demandes", "demande1"), {
+      statut: "acceptee",
+      assignedTo: "alice",
+      assignedToName: "Alice",
+      etape: "acceptee",
+      etapeAt: new Date(),
+      ...extra,
+    });
+  });
+}
+
+test("un électricien accepte une demande avec l'étape initiale", async () => {
+  await seedClientEtDemande();
+  await assertSucceeds(
+    updateDoc(doc(dbFor("alice"), "demandes", "demande1"), {
+      statut: "acceptee",
+      assignedTo: "alice",
+      assignedToName: "Alice",
+      etape: "acceptee",
+      etapeAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("l'électricien attribué propose un devis avant les travaux", async () => {
+  await seedDemandeAcceptee();
+  await assertSucceeds(
+    updateDoc(doc(dbFor("alice"), "demandes", "demande1"), {
+      devisMontant: 25000,
+      devisTexte: "Main-d'œuvre et disjoncteur inclus.",
+      devisStatut: "propose",
+      devisAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("un électricien non attribué ne peut pas proposer de devis", async () => {
+  await seedDemandeAcceptee();
+  await assertFails(
+    updateDoc(doc(dbFor("bob"), "demandes", "demande1"), {
+      devisMontant: 25000,
+      devisTexte: "Faux devis",
+      devisStatut: "propose",
+      devisAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("un devis sans montant positif est refusé", async () => {
+  await seedDemandeAcceptee();
+  await assertFails(
+    updateDoc(doc(dbFor("alice"), "demandes", "demande1"), {
+      devisMontant: 0,
+      devisTexte: "Gratuit",
+      devisStatut: "propose",
+      devisAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("le client accepte le devis proposé", async () => {
+  await seedDemandeAcceptee({
+    devisMontant: 25000,
+    devisTexte: "Main-d'œuvre incluse.",
+    devisStatut: "propose",
+    devisAt: new Date(),
+  });
+  await assertSucceeds(
+    updateDoc(doc(dbFor("claire"), "demandes", "demande1"), {
+      devisStatut: "accepte",
+      devisReponseAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("le client refuse le devis proposé", async () => {
+  await seedDemandeAcceptee({
+    devisMontant: 25000,
+    devisTexte: "Main-d'œuvre incluse.",
+    devisStatut: "propose",
+    devisAt: new Date(),
+  });
+  await assertSucceeds(
+    updateDoc(doc(dbFor("claire"), "demandes", "demande1"), {
+      devisStatut: "refuse",
+      devisReponseAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("un autre client ne peut pas répondre au devis", async () => {
+  await seedDemandeAcceptee({
+    devisMontant: 25000,
+    devisTexte: "Main-d'œuvre incluse.",
+    devisStatut: "propose",
+    devisAt: new Date(),
+  });
+  await assertFails(
+    updateDoc(doc(dbFor("client-other"), "demandes", "demande1"), {
+      devisStatut: "accepte",
+      devisReponseAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("l'électricien attribué fait avancer le suivi en route puis sur place", async () => {
+  await seedDemandeAcceptee();
+  await assertSucceeds(
+    updateDoc(doc(dbFor("alice"), "demandes", "demande1"), {
+      etape: "en_route",
+      etapeAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    updateDoc(doc(dbFor("alice"), "demandes", "demande1"), {
+      etape: "sur_place",
+      etapeAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("on ne peut pas sauter l'étape « en route »", async () => {
+  await seedDemandeAcceptee();
+  await assertFails(
+    updateDoc(doc(dbFor("alice"), "demandes", "demande1"), {
+      etape: "sur_place",
+      etapeAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("un client ne peut pas modifier l'avancement du suivi", async () => {
+  await seedDemandeAcceptee();
+  await assertFails(
+    updateDoc(doc(dbFor("claire"), "demandes", "demande1"), {
+      etape: "sur_place",
+      etapeAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("l'électricien attribué joint des photos avant et après", async () => {
+  await seedDemandeAcceptee();
+  await assertSucceeds(
+    updateDoc(doc(dbFor("alice"), "demandes", "demande1"), {
+      photosAvant: [
+        "https://exemple.test/avant-1.jpg",
+        "https://exemple.test/avant-2.jpg",
+      ],
+      photosApres: ["https://exemple.test/apres-1.jpg"],
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("plus de 3 photos après sont refusées", async () => {
+  await seedDemandeAcceptee();
+  await assertFails(
+    updateDoc(doc(dbFor("alice"), "demandes", "demande1"), {
+      photosApres: ["a", "b", "c", "d"],
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("un électricien non attribué ne peut pas joindre de photos", async () => {
+  await seedDemandeAcceptee();
+  await assertFails(
+    updateDoc(doc(dbFor("bob"), "demandes", "demande1"), {
+      photosAvant: ["https://exemple.test/faux.jpg"],
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("le client clôture une intervention avec l'étape terminée", async () => {
+  await seedDemandeAcceptee();
+  await assertSucceeds(
+    updateDoc(doc(dbFor("claire"), "demandes", "demande1"), {
+      statut: "terminee",
+      etape: "terminee",
+      etapeAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
 /* ------------------------- Configuration de l'app ------------------------- */
 
 test("la version de l'app est lisible sans être connecté", async () => {

@@ -93,6 +93,7 @@ import {
 import CompletionProfil from "./client/CompletionProfil";
 import {
   estEnLigne,
+  formatFCFA,
   jourISO,
   lienWhatsApp,
   normaliserVille,
@@ -1126,6 +1127,8 @@ export default function App() {
         statut: "acceptee",
         assignedTo: user.uid,
         assignedToName: profile.name || "Électricien",
+        etape: "acceptee",
+        etapeAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
       showNotif("Intervention acceptée !");
@@ -1171,6 +1174,8 @@ export default function App() {
     try {
       await updateDoc(doc(db, "demandes", demande.id), {
         statut: "terminee",
+        etape: "terminee",
+        etapeAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
       showNotif("Intervention clôturée");
@@ -1196,6 +1201,135 @@ export default function App() {
       }
     } catch (e) {
       showNotif("Clôture impossible", "error");
+    }
+  };
+
+  // Devis avant travaux : l'électricien attribué propose un montant, puis le
+  // client accepte ou refuse. Le devis est conservé sur la demande.
+  const proposerDevis = async (demande, { montant, texte }) => {
+    const valeur = Math.min(
+      10000000,
+      Math.max(0, Math.round(Number(montant) || 0))
+    );
+    if (!valeur) {
+      showNotif("Indiquez un montant supérieur à zéro", "error");
+      return false;
+    }
+    try {
+      await updateDoc(doc(db, "demandes", demande.id), {
+        devisMontant: valeur,
+        devisTexte: String(texte || "").trim().slice(0, 500),
+        devisStatut: "propose",
+        devisAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      showNotif("Devis envoyé au client");
+      if (demande.clientId) {
+        notifyUser({
+          toUid: demande.clientId,
+          type: "demande",
+          title: "Devis reçu",
+          body: `${profile.name || "Votre électricien"} propose ${formatFCFA(
+            valeur
+          )} pour votre intervention.`,
+          data: { route: "demandes", demandeId: demande.id },
+        });
+      }
+      return true;
+    } catch (e) {
+      showNotif("Envoi du devis impossible", "error");
+      return false;
+    }
+  };
+
+  const repondreDevis = async (demande, accepte) => {
+    try {
+      await updateDoc(doc(db, "demandes", demande.id), {
+        devisStatut: accepte ? "accepte" : "refuse",
+        devisReponseAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      showNotif(accepte ? "Devis accepté" : "Devis refusé");
+      if (demande.assignedTo) {
+        notifyUser({
+          toUid: demande.assignedTo,
+          type: "demande",
+          title: accepte ? "Devis accepté" : "Devis refusé",
+          body: accepte
+            ? "Le client a accepté votre devis. Vous pouvez commencer les travaux."
+            : "Le client a refusé votre devis. Proposez un nouveau montant ou discutez par message.",
+          data: { route: "interventions", demandeId: demande.id },
+        });
+      }
+    } catch (e) {
+      showNotif("Réponse au devis impossible", "error");
+    }
+  };
+
+  // Suivi d'intervention : en route puis sur place, avant la clôture.
+  const changerEtape = async (demande, etape) => {
+    if (!["en_route", "sur_place"].includes(etape)) return;
+    try {
+      await updateDoc(doc(db, "demandes", demande.id), {
+        etape,
+        etapeAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      showNotif(
+        etape === "en_route"
+          ? "Client prévenu : vous êtes en route"
+          : "Client prévenu : vous êtes sur place"
+      );
+      if (demande.clientId) {
+        notifyUser({
+          toUid: demande.clientId,
+          type: "demande",
+          title:
+            etape === "en_route"
+              ? "Votre électricien est en route"
+              : "Votre électricien est sur place",
+          body:
+            etape === "en_route"
+              ? `${demande.assignedToName || "Votre électricien"} arrive pour votre intervention.`
+              : `${demande.assignedToName || "Votre électricien"} est sur place et commence les travaux.`,
+          data: { route: "demandes", demandeId: demande.id },
+        });
+      }
+    } catch (e) {
+      showNotif("Mise à jour du suivi impossible", "error");
+    }
+  };
+
+  // Photos avant / après : l'électricien attribué complète la demande.
+  const ajouterPhotosSuivi = async (demande, champ, fichiers) => {
+    if (!["photosAvant", "photosApres"].includes(champ)) return;
+    const actuelles = Array.isArray(demande[champ]) ? demande[champ] : [];
+    const places = Math.max(0, 3 - actuelles.length);
+    const liste = Array.from(fichiers || []).slice(0, places);
+    if (liste.length === 0) return;
+    const urls = [];
+    for (const fichier of liste) {
+      urls.push(await uploadPhoto(fichier));
+    }
+    await updateDoc(doc(db, "demandes", demande.id), {
+      [champ]: [...actuelles, ...urls].slice(0, 3),
+      updatedAt: serverTimestamp(),
+    });
+    showNotif(
+      champ === "photosAvant" ? "Photos avant ajoutées" : "Photos après ajoutées"
+    );
+  };
+
+  const retirerPhotoSuivi = async (demande, champ, url) => {
+    if (!["photosAvant", "photosApres"].includes(champ)) return;
+    const actuelles = Array.isArray(demande[champ]) ? demande[champ] : [];
+    try {
+      await updateDoc(doc(db, "demandes", demande.id), {
+        [champ]: actuelles.filter((u) => u !== url),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (e) {
+      showNotif("Retrait de la photo impossible", "error");
     }
   };
 
@@ -2640,6 +2774,8 @@ export default function App() {
               onMessage={openChat}
               onOpenProfile={setViewProfile}
               onSignaler={ouvrirSignalement}
+              onAccepterDevis={(d) => repondreDevis(d, true)}
+              onRefuserDevis={(d) => repondreDevis(d, false)}
               onNew={() => {
                 setDemandeType("depannage");
                 setDemandeOpen(true);
@@ -2656,6 +2792,11 @@ export default function App() {
               onTerminer={terminerDemande}
               onMessage={openChat}
               onSignaler={ouvrirSignalement}
+              onProposerDevis={proposerDevis}
+              onEtape={changerEtape}
+              onAjouterPhotos={ajouterPhotosSuivi}
+              onRetirerPhoto={retirerPhotoSuivi}
+              uploadPhoto={uploadPhoto}
             />
           )}
 

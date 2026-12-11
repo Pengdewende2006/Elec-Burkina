@@ -206,8 +206,14 @@ const DEMANDES_INITIALES = [
     quartier: "Ouaga 2000",
     budget: 60000,
     photos: [PHOTO_DEMO],
+    photosAvant: [PHOTO_DEMO],
     position: { lat: 12.35, lng: -1.5 },
     statut: "acceptee",
+    etape: "acceptee",
+    etapeAt: ilYa(20),
+    devisMontant: 60000,
+    devisTexte: "Tableau 12 modules + 6 prises, main-d'œuvre incluse.",
+    devisStatut: "propose",
     createdAt: ilYa(75),
     assignedTo: "e2",
     assignedToName: "Aminata Sawadogo",
@@ -238,8 +244,15 @@ const DEMANDES_INITIALES = [
     quartier: "Gounghin",
     budget: 12000,
     photos: [PHOTO_DEMO],
+    photosAvant: [PHOTO_DEMO],
+    photosApres: [PHOTO_DEMO],
     position: { lat: 12.36, lng: -1.54 },
     statut: "terminee",
+    etape: "terminee",
+    etapeAt: ilYa(1400),
+    devisMontant: 12000,
+    devisTexte: "Remplacement du disjoncteur défectueux.",
+    devisStatut: "accepte",
     createdAt: ilYa(1500),
     assignedTo: "e2",
     assignedToName: "Aminata Sawadogo",
@@ -727,6 +740,8 @@ export default function DemoApp() {
           ? {
               ...x,
               statut: "acceptee",
+              etape: "acceptee",
+              etapeAt: new Date(),
               assignedTo: "e1",
               assignedToName: "Issa Ouédraogo",
             }
@@ -738,9 +753,28 @@ export default function DemoApp() {
 
   const terminer = (d) => {
     setDemandes((liste) =>
-      liste.map((x) => (x.id === d.id ? { ...x, statut: "terminee" } : x))
+      liste.map((x) =>
+        x.id === d.id
+          ? { ...x, statut: "terminee", etape: "terminee", etapeAt: new Date() }
+          : x
+      )
     );
     notifier("Intervention terminée (démo).");
+  };
+
+  const repondreDevis = (d, accepte) => {
+    setDemandes((liste) =>
+      liste.map((x) =>
+        x.id === d.id
+          ? {
+              ...x,
+              devisStatut: accepte ? "accepte" : "refuse",
+              devisReponseAt: new Date(),
+            }
+          : x
+      )
+    );
+    notifier(accepte ? "Devis accepté (démo)." : "Devis refusé (démo).");
   };
 
   const annuler = (d) => {
@@ -976,6 +1010,8 @@ export default function DemoApp() {
               onSignaler={(c) =>
                 notifier(`Signalement « ${c.nom} » transmis (démo)`)
               }
+              onAccepterDevis={(d) => repondreDevis(d, true)}
+              onRefuserDevis={(d) => repondreDevis(d, false)}
               onNew={() => ouvrirDemande("depannage")}
             />
           )}

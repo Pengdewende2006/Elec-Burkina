@@ -49,6 +49,18 @@ Application pour électricien
 - **WhatsApp** : depuis un profil ou une intervention acceptée, un bouton
   ouvre une discussion WhatsApp avec le numéro au format international
   (8 chiffres burkinabè préfixés par `226`).
+- **Devis avant travaux** : une fois la demande acceptée, l'électricien
+  attribué propose un montant et un détail (`devisMontant`, `devisTexte`,
+  `devisStatut`). Le client accepte ou refuse ; l'électricien ne peut pas
+  démarrer les travaux tant que le devis est en attente ou refusé. Chaque
+  nouvelle proposition est conservée sur la demande et notifiée.
+- **Suivi d'intervention** : quatre étapes visibles des deux côtés —
+  *Acceptée → En route → Sur place → Terminée* (`etape`, `etapeAt`). Le client
+  reçoit une notification à chaque avancement et peut suivre la frise depuis
+  ses demandes.
+- **Photos avant / après** : l'électricien attribué joint jusqu'à 3 photos
+  avant et 3 photos après l'intervention (`photosAvant`, `photosApres`). Elles
+  restent visibles sur la demande terminée comme preuve du travail.
 
 ## Publications et mises à jour
 
