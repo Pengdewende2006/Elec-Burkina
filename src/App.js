@@ -5925,6 +5925,18 @@ function BlocDiagnostic() {
           : "à jour"
         : "hors ligne",
     ],
+    ...(diag.publie?.bundleUrl
+      ? [
+          [
+            "Empreinte du paquet",
+            diag.checksumPublie
+              ? `${diag.checksumPublie.slice(0, 10)}…${diag.checksumPublie.slice(
+                  -6
+                )}`
+              : "absente — republier la version",
+          ],
+        ]
+      : []),
   ];
 
   const reessayer = async () => {

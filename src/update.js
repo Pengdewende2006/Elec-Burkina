@@ -349,6 +349,7 @@ export async function diagnosticMiseAJour() {
     actuelle,
     cible,
     enRetard,
+    checksumPublie: String(publie?.bundleChecksum || ""),
     otaSupporte: otaSupporte(native?.code),
     derniereErreur,
     derniereErreurAt,
