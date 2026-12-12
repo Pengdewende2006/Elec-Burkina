@@ -748,17 +748,19 @@ export default function App() {
   }, [user, discussionDemande?.id]);
 
   // Tant que la discussion est ouverte, les nouveaux messages sont lus.
+  // On se base sur `discussionDemande` (état local) : `demandes` est déclaré
+  // plus bas dans le composant et ne peut pas être lu ici sans casser le
+  // premier rendu.
   useEffect(() => {
     if (!user || !discussionDemande?.id || !discussionMessages.length) return;
-    const courante = demandes.find((d) => d.id === discussionDemande.id);
     const participe =
-      courante?.clientId === user.uid || courante?.assignedTo === user.uid;
+      discussionDemande.clientId === user.uid ||
+      discussionDemande.assignedTo === user.uid;
     if (!participe) return;
-    if (!(courante?.messagesUnread?.[user.uid] > 0)) return;
     updateDoc(doc(db, "demandes", discussionDemande.id), {
       [`messagesUnread.${user.uid}`]: 0,
     }).catch(() => {});
-  }, [user, discussionDemande?.id, discussionMessages.length, demandes]);
+  }, [user, discussionDemande, discussionMessages.length]);
 
   const handleLogin = async () => {
     if (!loginData.email || !loginData.password) {
