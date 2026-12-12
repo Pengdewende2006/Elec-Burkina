@@ -87,6 +87,7 @@ import {
   DiscussionDemandeSheet,
   OuvrirLitigeSheet,
   DeciderLitigeSheet,
+  DiscussionsDemandes,
   LitigeBloc,
 } from "./client/EspaceClient";
 import DashboardPilotage from "./client/Pilotage";
@@ -3191,16 +3192,23 @@ export default function App() {
 
           {/* ---------------- Messages ---------------- */}
           {activeTab === "messages" && !chatWith && (
-            <ListeConversations
-              conversations={conversations}
-              profil={profile}
-              onOpen={ouvrirConversation}
-              onNouveau={() => setNouveauMessageOpen(true)}
-              onOpenProfile={(u) => {
-                const complet = users.find((x) => x.id === u.id);
-                if (complet) setViewProfile(complet);
-              }}
-            />
+            <>
+              <DiscussionsDemandes
+                demandes={demandes}
+                profil={profile}
+                onOpen={ouvrirDiscussion}
+              />
+              <ListeConversations
+                conversations={conversations}
+                profil={profile}
+                onOpen={ouvrirConversation}
+                onNouveau={() => setNouveauMessageOpen(true)}
+                onOpenProfile={(u) => {
+                  const complet = users.find((x) => x.id === u.id);
+                  if (complet) setViewProfile(complet);
+                }}
+              />
+            </>
           )}
 
           {activeTab === "messages" && chatWith && (

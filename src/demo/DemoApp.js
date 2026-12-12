@@ -31,6 +31,7 @@ import {
   DemandeSheet,
   DemandesClient,
   DiscussionDemandeSheet,
+  DiscussionsDemandes,
   ElectricienCard,
   OuvrirLitigeSheet,
 } from "../client/EspaceClient";
@@ -1133,6 +1134,14 @@ export default function DemoApp() {
               onOuvrirDiscussion={ouvrirDiscussion}
               onOuvrirLitige={setLitigePour}
               onNew={() => ouvrirDemande("depannage")}
+            />
+          )}
+
+          {vue === "client" && onglet === "messages" && (
+            <DiscussionsDemandes
+              demandes={demandes.filter((d) => d.clientId === client.id)}
+              profil={client}
+              onOpen={ouvrirDiscussion}
             />
           )}
 

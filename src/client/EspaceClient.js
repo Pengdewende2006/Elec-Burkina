@@ -642,7 +642,7 @@ export function LitigeBloc({ demande, onOuvrir, onDecider }) {
               décision.
             </div>
           )}
-          {demande.litigeDecision && (
+          {statut !== "ouvert" && demande.litigeDecision && (
             <div
               style={{
                 marginTop: 8,
@@ -650,8 +650,14 @@ export function LitigeBloc({ demande, onOuvrir, onDecider }) {
                 borderTop: `1px solid ${C.border}`,
               }}
             >
-              <div style={{ ...T.caption, color: C.success }}>
-                Décision{demande.litigeDecideParName
+              <div
+                style={{
+                  ...T.caption,
+                  color: statut === "en_examen" ? C.accent : C.success,
+                }}
+              >
+                {statut === "en_examen" ? "Message du responsable" : "Décision"}
+                {demande.litigeDecideParName
                   ? ` de ${demande.litigeDecideParName}`
                   : ""}
                 {demande.litigeDecideAt
@@ -1180,6 +1186,86 @@ export function DeciderLitigeSheet({ demande, onClose, onEnvoyer }) {
         </Button>
       </div>
     </Sheet>
+  );
+}
+
+// Discussions rattachées aux demandes, affichées en tête de la messagerie
+// pour retrouver les échanges et les litiges en cours.
+export function DiscussionsDemandes({ demandes = [], profil, onOpen }) {
+  const items = demandes
+    .filter(
+      (d) =>
+        (d.clientId === profil?.id || d.assignedTo === profil?.id) &&
+        (d.messagesCount > 0 || d.litigeStatut)
+    )
+    .sort((a, b) => {
+      const date = (d) => {
+        const valeur = d.messagesLastAt || d.litigeAt || d.updatedAt;
+        if (valeur?.seconds) return valeur.seconds * 1000;
+        return new Date(valeur || 0).getTime() || 0;
+      };
+      return date(b) - date(a);
+    })
+    .slice(0, 20);
+
+  if (items.length === 0) return null;
+
+  return (
+    <div className="eb-fade" style={{ padding: "16px 14px 0" }}>
+      <SectionTitle
+        action={<Badge tone="neutral">{items.length}</Badge>}
+      >
+        Discussions de demandes
+      </SectionTitle>
+      {items.map((d) => {
+        const autre =
+          d.clientId === profil?.id
+            ? d.assignedToName || "Électricien"
+            : d.clientName || "Client";
+        const nonLu = d.messagesUnread?.[profil?.id] || 0;
+        return (
+          <Card key={d.id} style={{ padding: 12, marginBottom: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <Avatar name={autre} size={38} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
+                >
+                  <span style={{ ...T.smallStrong, color: C.text, flex: 1 }}>
+                    {autre}
+                  </span>
+                  {nonLu > 0 && <Badge tone="accent">{nonLu}</Badge>}
+                  {litigeActif(d) && <Badge tone="danger">Litige</Badge>}
+                </div>
+                <div style={{ ...T.caption, color: C.faint, marginTop: 2 }}>
+                  {TYPES_DEMANDE[d.type]?.label || "Demande"} ·{" "}
+                  {[d.quartier, d.ville].filter(Boolean).join(", ") ||
+                    "Lieu non précisé"}
+                  {d.messagesLastAt
+                    ? ` · ${timeAgo(d.messagesLastAt)}`
+                    : ""}
+                </div>
+              </div>
+              <ChevronRight size={16} style={{ color: C.faint }} />
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              full
+              icon={<MessageCircle size={14} />}
+              onClick={() => onOpen?.(d)}
+              style={{ marginTop: 9 }}
+            >
+              Ouvrir la discussion
+            </Button>
+          </Card>
+        );
+      })}
+    </div>
   );
 }
 
