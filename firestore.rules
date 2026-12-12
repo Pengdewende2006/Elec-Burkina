@@ -43,6 +43,23 @@ service cloud.firestore {
       return isAdmin() || estResponsableDe('Publication des mises à jour');
     }
 
+    // Vrai si l'utilisateur fait partie du dossier d'intervention : client,
+    // électricien attribué, administrateur ou responsable des missions.
+    function peutLireDemande(demandeId) {
+      return signedIn()
+        && (
+          isAdmin()
+          || peutGererMissions()
+          || (
+            exists(/databases/$(database)/documents/demandes/$(demandeId))
+            && (
+              get(/databases/$(database)/documents/demandes/$(demandeId)).data.clientId == request.auth.uid
+              || get(/databases/$(database)/documents/demandes/$(demandeId)).data.assignedTo == request.auth.uid
+            )
+          )
+        );
+    }
+
     // ---------------------------------------------------------------
     // Configuration de l'application (version publiée)
     // Lecture publique : la vérification de mise à jour se fait avant
@@ -517,8 +534,13 @@ service cloud.firestore {
         )
         || (
           // L'électricien attribué joint ses photos avant / après.
+          // Les preuves sont gelées dès qu'un litige est ouvert.
           isSelf(resource.data.assignedTo)
           && resource.data.statut == 'acceptee'
+          && (
+            !resource.data.keys().hasAny(['litigeStatut'])
+            || !(resource.data.litigeStatut in ['ouvert', 'en_examen'])
+          )
           && request.resource.data.diff(resource.data).affectedKeys()
                .hasOnly(['photosAvant', 'photosApres', 'updatedAt'])
           && request.resource.data.updatedAt == request.time
@@ -553,6 +575,116 @@ service cloud.firestore {
               && request.resource.data.etapeAt == request.time
             )
           )
+        )
+        || (
+          // Le client ou l'électricien attribué ouvre un litige après
+          // l'intervention, dans les 7 jours qui suivent la clôture.
+          (
+            isSelf(resource.data.clientId)
+            || (
+              resource.data.keys().hasAny(['assignedTo'])
+              && resource.data.assignedTo != ''
+              && isSelf(resource.data.assignedTo)
+            )
+          )
+          && resource.data.statut in ['terminee', 'annulee']
+          && resource.data.keys().hasAny(['updatedAt'])
+          && request.time.toMillis() <= resource.data.updatedAt.toMillis() + 604800000
+          && (
+            !resource.data.keys().hasAny(['litigeStatut'])
+            || resource.data.litigeStatut in ['resolu', 'rejete']
+          )
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly([
+                 'litigeStatut', 'litigeMotif', 'litigeDetails',
+                 'litigeOuvertPar', 'litigeOuvertParName', 'litigeAt',
+                 'updatedAt'
+               ])
+          && request.resource.data.litigeStatut == 'ouvert'
+          && request.resource.data.litigeMotif in [
+               'travail_non_conforme', 'paiement_refuse', 'absence', 'autre'
+             ]
+          && request.resource.data.litigeDetails is string
+          && request.resource.data.litigeDetails.size() <= 1000
+          && request.resource.data.litigeOuvertPar == request.auth.uid
+          && request.resource.data.litigeOuvertParName is string
+          && request.resource.data.litigeOuvertParName.size() <= 80
+          && request.resource.data.litigeAt == request.time
+          && request.resource.data.updatedAt == request.time
+        )
+        || (
+          // Le responsable « Gestion des missions » instruit le litige :
+          // prise en charge, résolution ou rejet, avec une décision motivée.
+          peutGererMissions()
+          && resource.data.keys().hasAny(['litigeStatut'])
+          && resource.data.litigeStatut in ['ouvert', 'en_examen']
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly([
+                 'litigeStatut', 'litigeDecision', 'litigeDecidePar',
+                 'litigeDecideParName', 'litigeDecideAt', 'updatedAt'
+               ])
+          && request.resource.data.litigeStatut in ['en_examen', 'resolu', 'rejete']
+          && request.resource.data.litigeDecision is string
+          && request.resource.data.litigeDecision.size() <= 1000
+          && request.resource.data.litigeDecidePar == request.auth.uid
+          && request.resource.data.litigeDecideParName is string
+          && request.resource.data.litigeDecideParName.size() <= 80
+          && request.resource.data.litigeDecideAt == request.time
+          && request.resource.data.updatedAt == request.time
+        )
+        || (
+          // Index de la discussion liée à la demande : compteur, dernier
+          // message et non-lus par participant. Les messages eux-mêmes vivent
+          // dans la sous-collection `demandes/{id}/messages`.
+          resource.data.keys().hasAny(['assignedTo'])
+          && resource.data.assignedTo != ''
+          && (
+            isSelf(resource.data.clientId)
+            || isSelf(resource.data.assignedTo)
+          )
+          && resource.data.statut in ['acceptee', 'terminee', 'annulee']
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly([
+                 'messagesCount', 'messagesLastAt', 'messagesLastFrom',
+                 'messagesUnread', 'updatedAt'
+               ])
+          && (
+            !request.resource.data.diff(resource.data).affectedKeys()
+                 .hasAny(['messagesCount'])
+            || (
+              request.resource.data.messagesCount is int
+              && request.resource.data.messagesCount >= 0
+            )
+          )
+          && (
+            !request.resource.data.diff(resource.data).affectedKeys()
+                 .hasAny(['messagesLastAt'])
+            || request.resource.data.messagesLastAt == request.time
+          )
+          && (
+            !request.resource.data.diff(resource.data).affectedKeys()
+                 .hasAny(['messagesLastFrom'])
+            || (
+              request.resource.data.messagesLastFrom is string
+              && request.resource.data.messagesLastFrom.size() <= 128
+            )
+          )
+          && (
+            !request.resource.data.diff(resource.data).affectedKeys()
+                 .hasAny(['messagesUnread'])
+            || (
+              request.resource.data.messagesUnread is map
+              && request.resource.data.messagesUnread[resource.data.clientId] is int
+              && request.resource.data.messagesUnread[resource.data.clientId] >= 0
+              && request.resource.data.messagesUnread[resource.data.assignedTo] is int
+              && request.resource.data.messagesUnread[resource.data.assignedTo] >= 0
+            )
+          )
+          && (
+            !request.resource.data.diff(resource.data).affectedKeys()
+                 .hasAny(['updatedAt'])
+            || request.resource.data.updatedAt == request.time
+          )
         );
 
       allow delete: if isAdmin()
@@ -560,6 +692,37 @@ service cloud.firestore {
           isSelf(resource.data.clientId)
           && resource.data.statut == 'ouverte'
         );
+
+      // -------------------------------------------------------------
+      // Discussion liée à la demande : historique conservé avec le
+      // dossier (devis, étapes, photos, litige). Réservée au client, à
+      // l'électricien attribué, aux responsables des missions et à
+      // l'administrateur. Les messages sont immuables.
+      // -------------------------------------------------------------
+      match /messages/{messageId} {
+        allow read: if peutLireDemande(demandeId);
+
+        allow create: if peutLireDemande(demandeId)
+          && get(/databases/$(database)/documents/demandes/$(demandeId)).data.statut in ['acceptee', 'terminee', 'annulee']
+          && request.resource.data.keys().hasOnly([
+            'from', 'fromName', 'fromRole', 'text', 'type', 'createdAt'
+          ])
+          && request.resource.data.from == request.auth.uid
+          && request.resource.data.fromName is string
+          && request.resource.data.fromName.size() > 0
+          && request.resource.data.fromName.size() <= 80
+          && request.resource.data.fromRole in [
+               'client', 'electricien', 'responsable', 'admin'
+             ]
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 2000
+          && request.resource.data.type in ['texte', 'systeme']
+          && request.resource.data.createdAt == request.time;
+
+        allow update: if false;
+        allow delete: if isAdmin();
+      }
     }
 
     // ---------------------------------------------------------------

@@ -1262,6 +1262,251 @@ test("le client clôture une intervention avec l'étape terminée", async () => 
   );
 });
 
+/* ---------------- Discussion liée à la demande ---------------- */
+
+function messageDemande(from, role, text) {
+  return {
+    from,
+    fromName: from === "claire" ? "Claire" : from === "alice" ? "Alice" : from,
+    fromRole: role,
+    text,
+    type: "texte",
+    createdAt: serverTimestamp(),
+  };
+}
+
+test("le client écrit dans la discussion liée à sa demande", async () => {
+  await seedDemandeAcceptee();
+  await assertSucceeds(
+    addDoc(
+      collection(dbFor("claire"), "demandes", "demande1", "messages"),
+      messageDemande("claire", "client", "Bonjour, à quelle heure passez-vous ?")
+    )
+  );
+});
+
+test("l'électricien attribué répond dans la discussion de la demande", async () => {
+  await seedDemandeAcceptee();
+  await assertSucceeds(
+    addDoc(
+      collection(dbFor("alice"), "demandes", "demande1", "messages"),
+      messageDemande("alice", "electricien", "Je pars dans 20 minutes.")
+    )
+  );
+});
+
+test("un autre électricien ne peut pas lire la discussion d'une demande", async () => {
+  await seedDemandeAcceptee();
+  await assertFails(
+    getDoc(
+      doc(dbFor("bob"), "demandes", "demande1", "messages", "message1")
+    )
+  );
+});
+
+test("un autre client ne peut pas écrire dans la discussion d'une demande", async () => {
+  await seedDemandeAcceptee();
+  await assertFails(
+    addDoc(
+      collection(dbFor("client-other"), "demandes", "demande1", "messages"),
+      messageDemande("client-other", "client", "Je m'incruste.")
+    )
+  );
+});
+
+test("un message lié à une demande ouverte est refusé", async () => {
+  await seedClientEtDemande();
+  await assertFails(
+    addDoc(
+      collection(dbFor("claire"), "demandes", "demande1", "messages"),
+      messageDemande("claire", "client", "Trop tôt.")
+    )
+  );
+});
+
+test("l'index de discussion met à jour le compteur et les non-lus", async () => {
+  await seedDemandeAcceptee();
+  await assertSucceeds(
+    updateDoc(doc(dbFor("claire"), "demandes", "demande1"), {
+      messagesCount: 1,
+      messagesLastAt: serverTimestamp(),
+      messagesLastFrom: "claire",
+      messagesUnread: { claire: 0, alice: 1 },
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("un tiers ne peut pas modifier l'index de discussion", async () => {
+  await seedDemandeAcceptee();
+  await assertFails(
+    updateDoc(doc(dbFor("bob"), "demandes", "demande1"), {
+      messagesCount: 99,
+      messagesUnread: { claire: 0, alice: 99 },
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+/* ------------------------------ Litiges ------------------------------ */
+
+async function seedDemandeTerminee(extra = {}) {
+  await seedDemandeAcceptee();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await updateDoc(doc(ctx.firestore(), "demandes", "demande1"), {
+      statut: "terminee",
+      etape: "terminee",
+      etapeAt: new Date(),
+      updatedAt: new Date(),
+      ...extra,
+    });
+  });
+}
+
+function litigeOuvert(par, nom) {
+  return {
+    litigeStatut: "ouvert",
+    litigeMotif: "paiement_refuse",
+    litigeDetails: "Le client refuse de payer après validation du devis.",
+    litigeOuvertPar: par,
+    litigeOuvertParName: nom,
+    litigeAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+test("le client ouvre un litige dans les 7 jours après la clôture", async () => {
+  await seedDemandeTerminee();
+  await assertSucceeds(
+    updateDoc(
+      doc(dbFor("claire"), "demandes", "demande1"),
+      litigeOuvert("claire", "Claire")
+    )
+  );
+});
+
+test("l'électricien attribué ouvre un litige pour un impayé", async () => {
+  await seedDemandeTerminee();
+  await assertSucceeds(
+    updateDoc(
+      doc(dbFor("alice"), "demandes", "demande1"),
+      litigeOuvert("alice", "Alice")
+    )
+  );
+});
+
+test("un tiers ne peut pas ouvrir un litige sur une demande", async () => {
+  await seedDemandeTerminee();
+  await assertFails(
+    updateDoc(
+      doc(dbFor("bob"), "demandes", "demande1"),
+      litigeOuvert("bob", "Bob")
+    )
+  );
+});
+
+test("un litige ouvert plus de 7 jours après la clôture est refusé", async () => {
+  await seedDemandeTerminee({
+    updatedAt: new Date(Date.now() - 9 * 24 * 60 * 60 * 1000),
+  });
+  await assertFails(
+    updateDoc(
+      doc(dbFor("claire"), "demandes", "demande1"),
+      litigeOuvert("claire", "Claire")
+    )
+  );
+});
+
+test("on ne peut pas ouvrir un litige avant la clôture", async () => {
+  await seedDemandeAcceptee();
+  await assertFails(
+    updateDoc(
+      doc(dbFor("claire"), "demandes", "demande1"),
+      litigeOuvert("claire", "Claire")
+    )
+  );
+});
+
+test("les photos avant / après sont gelées pendant un litige", async () => {
+  await seedDemandeAcceptee({
+    litigeStatut: "ouvert",
+    litigeMotif: "travail_non_conforme",
+    litigeDetails: "Les travaux ne correspondent pas au devis.",
+    litigeOuvertPar: "claire",
+    litigeOuvertParName: "Claire",
+    litigeAt: new Date(),
+  });
+  await assertFails(
+    updateDoc(doc(dbFor("alice"), "demandes", "demande1"), {
+      photosApres: ["https://exemple.test/tardive.jpg"],
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("le responsable des missions peut résoudre un litige", async () => {
+  await seedDemandeTerminee({
+    litigeStatut: "ouvert",
+    litigeMotif: "paiement_refuse",
+    litigeDetails: "Le client refuse de payer.",
+    litigeOuvertPar: "alice",
+    litigeOuvertParName: "Alice",
+    litigeAt: new Date(),
+  });
+  await assertSucceeds(
+    updateDoc(doc(dbFor("gestionnaire"), "demandes", "demande1"), {
+      litigeStatut: "resolu",
+      litigeDecision: "Le devis accepté fait foi, le paiement est dû.",
+      litigeDecidePar: "gestionnaire",
+      litigeDecideParName: "Gestionnaire",
+      litigeDecideAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("un membre sans gestion des missions ne peut pas trancher un litige", async () => {
+  await seedDemandeTerminee({
+    litigeStatut: "ouvert",
+    litigeMotif: "paiement_refuse",
+    litigeDetails: "Le client refuse de payer.",
+    litigeOuvertPar: "alice",
+    litigeOuvertParName: "Alice",
+    litigeAt: new Date(),
+  });
+  await assertFails(
+    updateDoc(doc(dbFor("bob"), "demandes", "demande1"), {
+      litigeStatut: "resolu",
+      litigeDecision: "Décision arbitraire.",
+      litigeDecidePar: "bob",
+      litigeDecideParName: "Bob",
+      litigeDecideAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("le client ne peut pas clore un litige à sa place", async () => {
+  await seedDemandeTerminee({
+    litigeStatut: "ouvert",
+    litigeMotif: "paiement_refuse",
+    litigeDetails: "Le client refuse de payer.",
+    litigeOuvertPar: "alice",
+    litigeOuvertParName: "Alice",
+    litigeAt: new Date(),
+  });
+  await assertFails(
+    updateDoc(doc(dbFor("claire"), "demandes", "demande1"), {
+      litigeStatut: "rejete",
+      litigeDecision: "Finalement non.",
+      litigeDecidePar: "claire",
+      litigeDecideParName: "Claire",
+      litigeDecideAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
 /* ------------------------- Configuration de l'app ------------------------- */
 
 test("la version de l'app est lisible sans être connecté", async () => {

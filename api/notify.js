@@ -7,6 +7,7 @@
 //   comment   → commentaire sur une publication (notifie l'auteur)
 //   review    → nouvel avis sur un profil (notifie la personne notée)
 //   demande   → demande d'intervention (client → électricien, ou inverse)
+//   litige    → litige lié à une intervention (participants ou responsable)
 //   approval  → compte approuvé (admin uniquement)
 //   post      → nouvelle publication (tous les membres)
 //   mission   → nouvelle mission (tous les membres)
@@ -22,6 +23,7 @@ const ROUTES = {
   comment: "feed",
   review: "profile",
   demande: "demandes",
+  litige: "demandes",
   post: "feed",
   mission: "feed",
   approval: "profile",
@@ -285,6 +287,27 @@ module.exports = async function handler(req, res) {
       const d = demande.data() || {};
       if (d.clientId !== callerUid && d.assignedTo !== callerUid) {
         return res.status(403).json({ error: "Demande non autorisée" });
+      }
+    } else if (type === "litige") {
+      // Litige lié à une demande : l'appelant doit être l'une des deux parties
+      // ou un responsable chargé de la gestion des missions.
+      if (!payloadData.demandeId) {
+        return res.status(400).json({ error: "demandeId requis" });
+      }
+      const demande = await db
+        .collection("demandes")
+        .doc(payloadData.demandeId)
+        .get();
+      if (!demande.exists) {
+        return res.status(404).json({ error: "Demande introuvable" });
+      }
+      const d = demande.data() || {};
+      const participe = d.clientId === callerUid || d.assignedTo === callerUid;
+      const gestionnaire =
+        isAdmin ||
+        ((caller.responsable?.taches || []).includes("Gestion des missions"));
+      if (!participe && !gestionnaire) {
+        return res.status(403).json({ error: "Litige non autorisé" });
       }
     } else {
       return res.status(400).json({ error: "Type non autorisé pour un destinataire unique" });

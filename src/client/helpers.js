@@ -324,3 +324,48 @@ export const TYPES_DEMANDE = {
     tone: "info",
   },
 };
+
+/* ------------------------------------------------------------------ */
+/* Litiges liés à une intervention                                     */
+/* ------------------------------------------------------------------ */
+
+/** Délai pendant lequel un litige peut être ouvert après la clôture. */
+export const LITIGE_DELAI_JOURS = 7;
+
+/** Motifs proposés au client et à l'électricien. */
+export const MOTIFS_LITIGE = [
+  { id: "travail_non_conforme", label: "Travail non conforme" },
+  { id: "paiement_refuse", label: "Paiement refusé" },
+  { id: "absence", label: "Absence ou retard" },
+  { id: "autre", label: "Autre" },
+];
+
+/** Libellés et couleurs des états d'un litige. */
+export const LITIGE_STATUTS = {
+  ouvert: { label: "Litige ouvert", tone: "danger" },
+  en_examen: { label: "En examen", tone: "accent" },
+  resolu: { label: "Litige résolu", tone: "success" },
+  rejete: { label: "Litige rejeté", tone: "neutral" },
+};
+
+export function libelleMotifLitige(id = "") {
+  return MOTIFS_LITIGE.find((m) => m.id === id)?.label || "Litige";
+}
+
+/** Un litige est actif tant qu'il est ouvert ou en cours d'examen. */
+export function litigeActif(demande) {
+  return ["ouvert", "en_examen"].includes(demande?.litigeStatut);
+}
+
+/** Le litige peut être ouvert / rouvert dans le délai autorisé. */
+export function litigePossible(demande) {
+  if (!demande) return false;
+  if (!["terminee", "annulee"].includes(demande.statut)) return false;
+  if (litigeActif(demande)) return false;
+  const date = toDateSafe(demande.updatedAt);
+  if (!date) return false;
+  return (
+    Date.now() - date.getTime() <=
+    LITIGE_DELAI_JOURS * 24 * 60 * 60 * 1000
+  );
+}

@@ -21,6 +21,9 @@ import {
   Camera,
   Check,
   FileText,
+  Scale,
+  Send,
+  Lock,
 } from "lucide-react";
 import { C, T, R, timeAgo } from "../theme";
 import {
@@ -47,6 +50,11 @@ import {
   positionDe,
   distanceKm,
   trierProches,
+  MOTIFS_LITIGE,
+  LITIGE_STATUTS,
+  libelleMotifLitige,
+  litigeActif,
+  litigePossible,
 } from "./helpers";
 
 function BadgeStatut({ statut }) {
@@ -543,6 +551,623 @@ function DevisSheet({ demande, onClose, onEnvoyer }) {
           style={{ marginTop: 10 }}
         >
           Envoyer le devis
+        </Button>
+        <Button
+          full
+          variant="ghost"
+          size="sm"
+          onClick={onClose}
+          style={{ marginTop: 6 }}
+        >
+          Annuler
+        </Button>
+      </div>
+    </Sheet>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Discussion liée à une demande et litige                             */
+/* ------------------------------------------------------------------ */
+
+const LITIGE_FONDS = {
+  ouvert: { fond: C.dangerSoft, bord: C.danger, couleur: C.danger },
+  en_examen: { fond: C.accentSoft, bord: C.accentBorder, couleur: C.accent },
+  resolu: { fond: C.successSoft, bord: C.success, couleur: C.success },
+  rejete: { fond: C.surfaceAlt, bord: C.border, couleur: C.muted },
+};
+
+// Bloc « litige » affiché sur la carte de la demande (client, électricien
+// et responsable). `onOuvrir` ouvre le formulaire, `onDecider` la décision.
+export function LitigeBloc({ demande, onOuvrir, onDecider }) {
+  const statut = demande?.litigeStatut;
+  const possible = litigePossible(demande);
+  const actif = litigeActif(demande);
+  if (!statut && !possible) return null;
+  const meta = LITIGE_STATUTS[statut];
+  const style = LITIGE_FONDS[statut] || {
+    fond: C.surfaceAlt,
+    bord: C.border,
+    couleur: C.muted,
+  };
+
+  return (
+    <div
+      style={{
+        marginTop: 10,
+        padding: 11,
+        borderRadius: R.md,
+        background: style.fond,
+        border: `1px solid ${style.bord}`,
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        <Scale size={13} style={{ color: style.couleur }} />
+        <span style={{ ...T.smallStrong, color: C.text, flex: 1 }}>
+          Litige
+        </span>
+        {meta ? (
+          <Badge tone={meta.tone}>{meta.label}</Badge>
+        ) : (
+          <Badge tone="neutral">Après intervention</Badge>
+        )}
+      </div>
+
+      {statut && (
+        <>
+          <div style={{ ...T.caption, color: C.textSoft, marginTop: 7 }}>
+            Motif : {libelleMotifLitige(demande.litigeMotif)}
+          </div>
+          {demande.litigeDetails && (
+            <p style={{ ...T.caption, color: C.muted, margin: "5px 0 0" }}>
+              « {demande.litigeDetails} »
+            </p>
+          )}
+          <div style={{ ...T.caption, color: C.faint, marginTop: 5 }}>
+            Ouvert par {demande.litigeOuvertParName || "un membre"}
+            {demande.litigeAt ? ` · ${timeAgo(demande.litigeAt)}` : ""}
+          </div>
+          {actif && (
+            <div
+              style={{
+                ...T.caption,
+                color: C.danger,
+                marginTop: 6,
+                display: "flex",
+                alignItems: "center",
+                gap: 5,
+              }}
+            >
+              <Lock size={11} /> Photos avant / après gelées jusqu'à la
+              décision.
+            </div>
+          )}
+          {demande.litigeDecision && (
+            <div
+              style={{
+                marginTop: 8,
+                paddingTop: 7,
+                borderTop: `1px solid ${C.border}`,
+              }}
+            >
+              <div style={{ ...T.caption, color: C.success }}>
+                Décision{demande.litigeDecideParName
+                  ? ` de ${demande.litigeDecideParName}`
+                  : ""}
+                {demande.litigeDecideAt
+                  ? ` · ${timeAgo(demande.litigeDecideAt)}`
+                  : ""}
+              </div>
+              <p style={{ ...T.caption, color: C.textSoft, margin: "4px 0 0" }}>
+                {demande.litigeDecision}
+              </p>
+            </div>
+          )}
+        </>
+      )}
+
+      {!statut && possible && onOuvrir && (
+        <Button
+          variant="outline"
+          size="sm"
+          full
+          icon={<Scale size={13} />}
+          onClick={() => onOuvrir(demande)}
+          style={{ marginTop: 9 }}
+        >
+          Ouvrir un litige
+        </Button>
+      )}
+
+      {statut && actif && onDecider && (
+        <Button
+          variant="secondary"
+          size="sm"
+          full
+          icon={<Scale size={13} />}
+          onClick={() => onDecider(demande)}
+          style={{ marginTop: 9 }}
+        >
+          Instruire le litige
+        </Button>
+      )}
+
+      {statut && !actif && possible && onOuvrir && (
+        <Button
+          variant="ghost"
+          size="sm"
+          full
+          onClick={() => onOuvrir(demande)}
+          style={{ marginTop: 4 }}
+        >
+          Rouvrir un litige
+        </Button>
+      )}
+    </div>
+  );
+}
+
+// Fil de discussion rattaché à une demande : il reste consultable avec le
+// dossier (devis, étapes, photos, litige) même après la clôture.
+export function DiscussionDemandeSheet({
+  demande,
+  messages = [],
+  profil,
+  texte = "",
+  onTexte,
+  onEnvoyer,
+  envoi = false,
+  onClose,
+}) {
+  const finRef = useRef(null);
+  const liste = Array.isArray(messages) ? messages : [];
+
+  useEffect(() => {
+    if (finRef.current) finRef.current.scrollIntoView({ block: "end" });
+  }, [liste.length]);
+
+  if (!demande) return null;
+  const type = TYPES_DEMANDE[demande.type] || TYPES_DEMANDE.depannage;
+  const autres = [
+    demande.clientName || "Client",
+    demande.assignedToName || "Électricien",
+  ].filter(Boolean);
+
+  return (
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 760,
+        background: C.bg,
+        display: "flex",
+        flexDirection: "column",
+      }}
+    >
+      <header
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 10,
+          padding: "12px 14px",
+          paddingTop: "max(12px, env(safe-area-inset-top))",
+          borderBottom: `1px solid ${C.border}`,
+          background: "rgba(7,11,20,0.9)",
+          backdropFilter: "blur(14px)",
+        }}
+      >
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ ...T.smallStrong, color: C.text }}>
+            Discussion · {type.label}
+          </div>
+          <div style={{ ...T.caption, color: C.faint }}>
+            {autres.join(" ↔ ")}
+            {[demande.quartier, demande.ville].filter(Boolean).length
+              ? ` · ${[demande.quartier, demande.ville]
+                  .filter(Boolean)
+                  .join(", ")}`
+              : ""}
+          </div>
+        </div>
+        {litigeActif(demande) && <Badge tone="danger">Litige</Badge>}
+        <button
+          type="button"
+          className="eb-btn"
+          aria-label="Fermer la discussion"
+          onClick={onClose}
+          style={{
+            width: 34,
+            height: 34,
+            borderRadius: "50%",
+            background: C.surfaceAlt,
+            border: `1px solid ${C.border}`,
+            color: C.muted,
+            display: "grid",
+            placeItems: "center",
+            cursor: "pointer",
+          }}
+        >
+          <XCircle size={17} />
+        </button>
+      </header>
+
+      <div
+        style={{
+          flex: 1,
+          overflowY: "auto",
+          padding: "14px 14px 6px",
+          display: "flex",
+          flexDirection: "column",
+          gap: 8,
+        }}
+      >
+        {liste.length === 0 ? (
+          <EmptyState
+            icon={<MessageCircle size={22} />}
+            title="Aucun message pour le moment"
+            text="Échangez ici à propos du devis, du rendez-vous ou de l'intervention. L'historique reste lié à cette demande."
+          />
+        ) : (
+          liste.map((m) => {
+            const moi = m.from === profil?.id;
+            const systeme = m.type === "systeme";
+            if (systeme) {
+              return (
+                <div
+                  key={m.id}
+                  style={{
+                    ...T.caption,
+                    color: C.faint,
+                    textAlign: "center",
+                    padding: "3px 12px",
+                  }}
+                >
+                  {m.text}
+                </div>
+              );
+            }
+            return (
+              <div
+                key={m.id}
+                style={{
+                  alignSelf: moi ? "flex-end" : "flex-start",
+                  maxWidth: "84%",
+                }}
+              >
+                {!moi && (
+                  <div
+                    style={{
+                      ...T.caption,
+                      color: C.faint,
+                      marginBottom: 3,
+                      marginLeft: 4,
+                    }}
+                  >
+                    {m.fromName || "Membre"}
+                    {m.fromRole === "client"
+                      ? " · client"
+                      : m.fromRole === "electricien"
+                        ? " · électricien"
+                        : ""}
+                  </div>
+                )}
+                <div
+                  style={{
+                    padding: "8px 11px",
+                    borderRadius: R.md,
+                    background: moi ? C.accentSoft : C.surfaceAlt,
+                    border: `1px solid ${
+                      moi ? C.accentBorder : C.border
+                    }`,
+                    color: C.text,
+                    ...T.small,
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
+                  }}
+                >
+                  {m.text}
+                </div>
+                <div
+                  style={{
+                    ...T.caption,
+                    color: C.faint,
+                    marginTop: 3,
+                    textAlign: moi ? "right" : "left",
+                    marginRight: moi ? 4 : 0,
+                    marginLeft: moi ? 0 : 4,
+                  }}
+                >
+                  {timeAgo(m.createdAt) || "à l'instant"}
+                </div>
+              </div>
+            );
+          })
+        )}
+        <div ref={finRef} />
+      </div>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (texte.trim() && !envoi) onEnvoyer?.();
+        }}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+          padding: "10px 12px",
+          paddingBottom: "max(10px, env(safe-area-inset-bottom))",
+          borderTop: `1px solid ${C.border}`,
+          background: C.surface,
+        }}
+      >
+        <div style={{ flex: 1 }}>
+          <Field
+            placeholder="Écrire un message…"
+            value={texte}
+            maxLength={2000}
+            onChange={(e) => onTexte?.(e.target.value)}
+            inputStyle={{ height: 44 }}
+          />
+        </div>
+        <Button
+          type="submit"
+          icon={<Send size={15} />}
+          loading={envoi}
+          disabled={!texte.trim()}
+          style={{ height: 44 }}
+        >
+          Envoyer
+        </Button>
+      </form>
+      <div
+        style={{
+          ...T.caption,
+          color: C.faint,
+          textAlign: "center",
+          padding: "0 14px 8px",
+          paddingBottom: "max(8px, env(safe-area-inset-bottom))",
+        }}
+      >
+        Cet échange est conservé avec la demande et sert de preuve en cas de
+        litige.
+      </div>
+    </div>
+  );
+}
+
+// Ouverture d'un litige (client ou électricien attribué).
+export function OuvrirLitigeSheet({ demande, onClose, onEnvoyer }) {
+  const [motif, setMotif] = useState(MOTIFS_LITIGE[0].id);
+  const [details, setDetails] = useState("");
+  const [envoi, setEnvoi] = useState(false);
+  const [erreur, setErreur] = useState("");
+
+  useEffect(() => {
+    setMotif(MOTIFS_LITIGE[0].id);
+    setDetails("");
+    setEnvoi(false);
+    setErreur("");
+  }, [demande?.id]);
+
+  if (!demande) return null;
+
+  const envoyer = async () => {
+    const texte = details.trim();
+    if (texte.length < 10) {
+      setErreur("Décrivez le problème en quelques mots (10 caractères minimum).");
+      return;
+    }
+    setEnvoi(true);
+    setErreur("");
+    const ok = await onEnvoyer?.(demande, { motif, details: texte });
+    setEnvoi(false);
+    if (ok !== false) onClose?.();
+  };
+
+  return (
+    <Sheet open onClose={onClose}>
+      <div style={{ padding: "10px 18px 18px" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 9,
+            marginBottom: 4,
+          }}
+        >
+          <span
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: 10,
+              background: C.dangerSoft,
+              border: `1px solid ${C.danger}`,
+              color: C.danger,
+              display: "grid",
+              placeItems: "center",
+            }}
+          >
+            <Scale size={17} />
+          </span>
+          <div>
+            <div style={{ ...T.h3, color: C.text }}>Ouvrir un litige</div>
+            <div style={{ ...T.caption, color: C.faint }}>
+              {demande.clientName || "Client"} ·{" "}
+              {[demande.quartier, demande.ville].filter(Boolean).join(", ")}
+            </div>
+          </div>
+        </div>
+        <p style={{ ...T.small, color: C.muted, margin: "10px 0 14px" }}>
+          Le devis, les étapes, les photos avant / après et cette discussion
+          restent attachés au dossier. Un responsable des missions examinera le
+          litige.
+        </p>
+        <Select
+          label="Motif"
+          value={motif}
+          onChange={(e) => setMotif(e.target.value)}
+        >
+          {MOTIFS_LITIGE.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.label}
+            </option>
+          ))}
+        </Select>
+        <TextArea
+          label="Ce qui s'est passé"
+          placeholder="Décrivez précisément le problème, les dates et ce qui était convenu…"
+          value={details}
+          maxLength={1000}
+          onChange={(e) => setDetails(e.target.value)}
+          style={{ marginTop: 12 }}
+        />
+        {erreur && (
+          <div style={{ ...T.caption, color: C.danger, marginTop: 8 }}>
+            {erreur}
+          </div>
+        )}
+        <Button
+          full
+          size="lg"
+          variant="danger"
+          icon={<Scale size={16} />}
+          loading={envoi}
+          onClick={envoyer}
+          style={{ marginTop: 10 }}
+        >
+          Ouvrir le litige
+        </Button>
+        <Button
+          full
+          variant="ghost"
+          size="sm"
+          onClick={onClose}
+          style={{ marginTop: 6 }}
+        >
+          Annuler
+        </Button>
+      </div>
+    </Sheet>
+  );
+}
+
+// Décision du responsable sur un litige.
+export function DeciderLitigeSheet({ demande, onClose, onEnvoyer }) {
+  const [statut, setStatut] = useState("en_examen");
+  const [decision, setDecision] = useState("");
+  const [envoi, setEnvoi] = useState(false);
+  const [erreur, setErreur] = useState("");
+
+  useEffect(() => {
+    setStatut(
+      ["resolu", "rejete"].includes(demande?.litigeStatut)
+        ? demande.litigeStatut
+        : "en_examen"
+    );
+    setDecision(demande?.litigeDecision || "");
+    setEnvoi(false);
+    setErreur("");
+  }, [demande?.id, demande?.litigeStatut]);
+
+  if (!demande) return null;
+
+  const envoyer = async () => {
+    const texte = decision.trim();
+    if (statut !== "en_examen" && texte.length < 5) {
+      setErreur("Indiquez la décision rendue aux deux parties.");
+      return;
+    }
+    setEnvoi(true);
+    setErreur("");
+    const ok = await onEnvoyer?.(demande, { statut, decision: texte });
+    setEnvoi(false);
+    if (ok !== false) onClose?.();
+  };
+
+  return (
+    <Sheet open onClose={onClose}>
+      <div style={{ padding: "10px 18px 18px" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 9,
+            marginBottom: 4,
+          }}
+        >
+          <span
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: 10,
+              background: C.accentSoft,
+              border: `1px solid ${C.accentBorder}`,
+              color: C.accent,
+              display: "grid",
+              placeItems: "center",
+            }}
+          >
+            <Scale size={17} />
+          </span>
+          <div>
+            <div style={{ ...T.h3, color: C.text }}>Instruire le litige</div>
+            <div style={{ ...T.caption, color: C.faint }}>
+              {demande.clientName || "Client"} ↔{" "}
+              {demande.assignedToName || "Électricien"}
+            </div>
+          </div>
+        </div>
+        <div
+          style={{
+            marginTop: 10,
+            padding: 10,
+            borderRadius: R.md,
+            background: C.surfaceAlt,
+            border: `1px solid ${C.border}`,
+          }}
+        >
+          <div style={{ ...T.caption, color: C.muted }}>
+            Motif : {libelleMotifLitige(demande.litigeMotif)}
+          </div>
+          {demande.litigeDetails && (
+            <p style={{ ...T.caption, color: C.textSoft, margin: "4px 0 0" }}>
+              « {demande.litigeDetails} »
+            </p>
+          )}
+        </div>
+        <Select
+          label="Décision"
+          value={statut}
+          onChange={(e) => setStatut(e.target.value)}
+          style={{ marginTop: 12 }}
+        >
+          <option value="en_examen">Prendre en charge (en examen)</option>
+          <option value="resolu">Litige résolu</option>
+          <option value="rejete">Litige rejeté</option>
+        </Select>
+        <TextArea
+          label="Message aux deux parties"
+          placeholder="Expliquez la décision, les pièces examinées et la suite éventuelle…"
+          value={decision}
+          maxLength={1000}
+          onChange={(e) => setDecision(e.target.value)}
+          style={{ marginTop: 12 }}
+        />
+        {erreur && (
+          <div style={{ ...T.caption, color: C.danger, marginTop: 8 }}>
+            {erreur}
+          </div>
+        )}
+        <Button
+          full
+          size="lg"
+          icon={<Scale size={16} />}
+          loading={envoi}
+          onClick={envoyer}
+          style={{ marginTop: 10 }}
+        >
+          Enregistrer la décision
         </Button>
         <Button
           full
@@ -1358,6 +1983,8 @@ export function DemandesClient({
   onSignaler,
   onAccepterDevis,
   onRefuserDevis,
+  onOuvrirDiscussion,
+  onOuvrirLitige,
   onNew,
 }) {
   return (
@@ -1471,6 +2098,11 @@ export function DemandesClient({
                 </>
               )}
 
+              <LitigeBloc
+                demande={d}
+                onOuvrir={onOuvrirLitige}
+              />
+
               {onSignaler && d.statut !== "annulee" && (
                 <div style={{ display: "flex", justifyContent: "flex-end" }}>
                   <LienSignaler
@@ -1524,9 +2156,14 @@ export function DemandesClient({
                     </span>
                   </button>
                   <button
-                    onClick={() => onMessage?.(electricien)}
+                    onClick={() =>
+                      onOuvrirDiscussion
+                        ? onOuvrirDiscussion(d)
+                        : onMessage?.(electricien)
+                    }
                     className="eb-btn"
-                    aria-label="Écrire à l'électricien"
+                    aria-label="Discuter de cette demande"
+                    title="Discuter de cette demande"
                     style={{
                       width: 34,
                       height: 34,
@@ -1542,6 +2179,19 @@ export function DemandesClient({
                     <MessageCircle size={15} />
                   </button>
                 </div>
+              )}
+
+              {electricien && d.statut !== "annulee" && onOuvrirDiscussion && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  full
+                  icon={<MessageCircle size={14} />}
+                  onClick={() => onOuvrirDiscussion(d)}
+                  style={{ marginTop: 8 }}
+                >
+                  Discuter de cette demande
+                </Button>
               )}
 
               {d.statut === "ouverte" && (
@@ -1608,6 +2258,8 @@ export function InterventionsElectricien({
   onEtape,
   onAjouterPhotos,
   onRetirerPhoto,
+  onOuvrirDiscussion,
+  onOuvrirLitige,
   uploadPhoto,
 }) {
   const [devisPour, setDevisPour] = useState(null);
@@ -1618,6 +2270,24 @@ export function InterventionsElectricien({
   const mesInterventions = demandes.filter(
     (d) => d.assignedTo === profil.id && d.statut === "acceptee"
   );
+  // Les dossiers clôturés restent accessibles : discussion, photos et litige
+  // demeurent attachés à l'intervention.
+  const dossiersClotures = demandes
+    .filter(
+      (d) =>
+        d.assignedTo === profil.id &&
+        ["terminee", "annulee"].includes(d.statut)
+    )
+    .sort((a, b) => {
+      const ta = a.updatedAt?.seconds
+        ? a.updatedAt.seconds * 1000
+        : new Date(a.updatedAt || 0).getTime();
+      const tb = b.updatedAt?.seconds
+        ? b.updatedAt.seconds * 1000
+        : new Date(b.updatedAt || 0).getTime();
+      return (tb || 0) - (ta || 0);
+    })
+    .slice(0, 12);
 
   return (
     <div className="eb-fade" style={{ padding: "16px 14px 0" }}>
@@ -1749,6 +2419,7 @@ export function InterventionsElectricien({
           const devisEnAttente = d.devisStatut === "propose";
           const travauxBloques =
             devisEnAttente || d.devisStatut === "refuse";
+          const preuvesGelees = litigeActif(d);
           const action =
             etape === "acceptee"
               ? { next: "en_route", label: "Je pars", icon: <Navigation size={14} /> }
@@ -1927,24 +2598,43 @@ export function InterventionsElectricien({
                 </Button>
               )}
 
-              {/* Photos avant / après */}
+              {/* Photos avant / après (gelées pendant un litige) */}
               <PhotosSuivi
                 titre="Photos avant"
                 photos={d.photosAvant}
-                uploadPhoto={uploadPhoto}
-                onAjouter={(fichiers) =>
-                  onAjouterPhotos?.(d, "photosAvant", fichiers)
+                uploadPhoto={preuvesGelees ? undefined : uploadPhoto}
+                onAjouter={
+                  preuvesGelees
+                    ? undefined
+                    : (fichiers) =>
+                        onAjouterPhotos?.(d, "photosAvant", fichiers)
                 }
-                onRetirer={(url) => onRetirerPhoto?.(d, "photosAvant", url)}
+                onRetirer={
+                  preuvesGelees
+                    ? undefined
+                    : (url) => onRetirerPhoto?.(d, "photosAvant", url)
+                }
               />
               <PhotosSuivi
                 titre="Photos après"
                 photos={d.photosApres}
-                uploadPhoto={uploadPhoto}
-                onAjouter={(fichiers) =>
-                  onAjouterPhotos?.(d, "photosApres", fichiers)
+                uploadPhoto={preuvesGelees ? undefined : uploadPhoto}
+                onAjouter={
+                  preuvesGelees
+                    ? undefined
+                    : (fichiers) =>
+                        onAjouterPhotos?.(d, "photosApres", fichiers)
                 }
-                onRetirer={(url) => onRetirerPhoto?.(d, "photosApres", url)}
+                onRetirer={
+                  preuvesGelees
+                    ? undefined
+                    : (url) => onRetirerPhoto?.(d, "photosApres", url)
+                }
+              />
+
+              <LitigeBloc
+                demande={d}
+                onOuvrir={onOuvrirLitige}
               />
 
               {travauxBloques && (
@@ -1980,13 +2670,15 @@ export function InterventionsElectricien({
                   full
                   icon={<MessageCircle size={14} />}
                   onClick={() =>
-                    onMessage?.({
-                      id: d.clientId,
-                      name: d.clientName || "Client",
-                    })
+                    onOuvrirDiscussion
+                      ? onOuvrirDiscussion(d)
+                      : onMessage?.({
+                          id: d.clientId,
+                          name: d.clientName || "Client",
+                        })
                   }
                 >
-                  Message
+                  Discussion
                 </Button>
                 <Button
                   variant="success"
@@ -2019,6 +2711,56 @@ export function InterventionsElectricien({
           );
         })
       )}
+      {dossiersClotures.length > 0 && (
+        <>
+          <SectionTitle
+            action={<Badge tone="neutral">{dossiersClotures.length}</Badge>}
+            style={{ marginTop: 20 }}
+          >
+            Dossiers clôturés
+          </SectionTitle>
+          {dossiersClotures.map((d) => (
+            <Card key={d.id} style={{ padding: 13, marginBottom: 9 }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 9,
+                  marginBottom: 6,
+                }}
+              >
+                <Avatar name={d.clientName || "Client"} size={32} />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ ...T.smallStrong, color: C.text }}>
+                    {d.clientName || "Client"}
+                  </div>
+                  <div style={{ ...T.caption, color: C.faint }}>
+                    {[d.quartier, d.ville].filter(Boolean).join(", ")}
+                    {d.updatedAt ? ` · ${timeAgo(d.updatedAt)}` : ""}
+                  </div>
+                </div>
+                <Badge tone={d.statut === "terminee" ? "success" : "neutral"}>
+                  {d.statut === "terminee" ? "Terminée" : "Annulée"}
+                </Badge>
+              </div>
+              <LitigeBloc demande={d} onOuvrir={onOuvrirLitige} />
+              {onOuvrirDiscussion && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  full
+                  icon={<MessageCircle size={14} />}
+                  onClick={() => onOuvrirDiscussion(d)}
+                  style={{ marginTop: 8 }}
+                >
+                  Discussion et preuves
+                </Button>
+              )}
+            </Card>
+          ))}
+        </>
+      )}
+
       <DevisSheet
         demande={devisPour}
         onClose={() => setDevisPour(null)}

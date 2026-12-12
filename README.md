@@ -61,6 +61,17 @@ Application pour électricien
 - **Photos avant / après** : l'électricien attribué joint jusqu'à 3 photos
   avant et 3 photos après l'intervention (`photosAvant`, `photosApres`). Elles
   restent visibles sur la demande terminée comme preuve du travail.
+- **Discussion liée à la demande** : le client et l'électricien attribué
+  échangent dans la sous-collection `demandes/{id}/messages`. Le fil reste
+  attaché au dossier (devis, étapes, photos, litige) même après la clôture.
+  L'onglet *Messages* affiche le total des messages non lus de ces discussions
+  (`messagesUnread` sur la demande) en plus des conversations directes.
+- **Litiges** : une fois l'intervention terminée ou annulée, le client ou
+  l'électricien attribué peut ouvrir un litige dans les 7 jours
+  (`litigeStatut`, `litigeMotif`, `litigeDetails`). Les photos avant / après
+  sont alors gelées jusqu'à la décision. Un membre chargé de la *Gestion des
+  missions* prend le dossier en examen, puis le résout ou le rejette avec une
+  décision motivée, notifiée aux deux parties.
 
 ## Publications et mises à jour
 

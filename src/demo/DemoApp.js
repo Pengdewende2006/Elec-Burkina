@@ -30,7 +30,9 @@ import {
   ClientHome,
   DemandeSheet,
   DemandesClient,
+  DiscussionDemandeSheet,
   ElectricienCard,
+  OuvrirLitigeSheet,
 } from "../client/EspaceClient";
 import DashboardPilotage from "../client/Pilotage";
 import {
@@ -214,6 +216,10 @@ const DEMANDES_INITIALES = [
     devisMontant: 60000,
     devisTexte: "Tableau 12 modules + 6 prises, main-d'œuvre incluse.",
     devisStatut: "propose",
+    messagesCount: 2,
+    messagesLastAt: ilYa(12),
+    messagesLastFrom: "e2",
+    messagesUnread: { "client-demo": 1, e2: 0 },
     createdAt: ilYa(75),
     assignedTo: "e2",
     assignedToName: "Aminata Sawadogo",
@@ -253,11 +259,62 @@ const DEMANDES_INITIALES = [
     devisMontant: 12000,
     devisTexte: "Remplacement du disjoncteur défectueux.",
     devisStatut: "accepte",
+    litigeStatut: "ouvert",
+    litigeMotif: "travail_non_conforme",
+    litigeDetails:
+      "Le disjoncteur saute encore dès que le four est allumé, deux jours après l'intervention.",
+    litigeOuvertPar: "client-demo",
+    litigeOuvertParName: "Awa Ouédraogo",
+    litigeAt: ilYa(3000),
     createdAt: ilYa(1500),
+    updatedAt: ilYa(3000),
     assignedTo: "e2",
     assignedToName: "Aminata Sawadogo",
   },
 ];
+
+const MESSAGES_DEMO = {
+  d2: [
+    {
+      id: "m1",
+      from: "client-demo",
+      fromName: "Awa Ouédraogo",
+      fromRole: "client",
+      text: "Bonjour, le devis me convient. Vous pouvez passer jeudi matin ?",
+      type: "texte",
+      createdAt: ilYa(40),
+    },
+    {
+      id: "m2",
+      from: "e2",
+      fromName: "Aminata Sawadogo",
+      fromRole: "electricien",
+      text: "Bonjour, jeudi 8 h c'est parfait. Prévoyez l'accès au tableau.",
+      type: "texte",
+      createdAt: ilYa(12),
+    },
+  ],
+  d4: [
+    {
+      id: "m3",
+      from: "client-demo",
+      fromName: "Awa Ouédraogo",
+      fromRole: "client",
+      text: "Le problème persiste malgré le remplacement. Pouvez-vous repasser ?",
+      type: "texte",
+      createdAt: ilYa(3200),
+    },
+    {
+      id: "m4",
+      from: "e2",
+      fromName: "Aminata Sawadogo",
+      fromRole: "electricien",
+      text: "Je suis disponible vendredi pour vérifier le circuit du four.",
+      type: "texte",
+      createdAt: ilYa(3100),
+    },
+  ],
+};
 
 const CONVERSATIONS_DEMO = [
   {
@@ -692,6 +749,10 @@ export default function DemoApp() {
   const [onglet, setOnglet] = useState(params.get("onglet") || "accueil");
   const [demandes, setDemandes] = useState(DEMANDES_INITIALES);
   const [conversations] = useState(CONVERSATIONS_DEMO);
+  const [messages, setMessages] = useState(MESSAGES_DEMO);
+  const [discussion, setDiscussion] = useState(null);
+  const [discussionTexte, setDiscussionTexte] = useState("");
+  const [litigePour, setLitigePour] = useState(null);
   const [sheet, setSheet] = useState({
     open: params.get("demande") === "1",
     type: params.get("type") === "installation" ? "installation" : "depannage",
@@ -779,9 +840,66 @@ export default function DemoApp() {
 
   const annuler = (d) => {
     setDemandes((liste) =>
-      liste.map((x) => (x.id === d.id ? { ...x, statut: "annulee" } : x))
+      liste.map((x) =>
+        x.id === d.id ? { ...x, statut: "annulee", updatedAt: new Date() } : x
+      )
     );
     notifier("Demande annulée (démo).");
+  };
+
+  const ouvrirDiscussion = (d) => {
+    setDiscussionTexte("");
+    setDiscussion(d);
+    setDemandes((liste) =>
+      liste.map((x) =>
+        x.id === d.id
+          ? { ...x, messagesUnread: { ...(x.messagesUnread || {}), "client-demo": 0 } }
+          : x
+      )
+    );
+  };
+
+  const envoyerMessage = () => {
+    const texte = discussionTexte.trim();
+    if (!discussion || !texte) return;
+    setMessages((liste) => ({
+      ...liste,
+      [discussion.id]: [
+        ...(liste[discussion.id] || []),
+        {
+          id: `m-${Date.now()}`,
+          from: "client-demo",
+          fromName: "Awa Ouédraogo",
+          fromRole: "client",
+          text: texte,
+          type: "texte",
+          createdAt: new Date(),
+        },
+      ],
+    }));
+    setDiscussionTexte("");
+  };
+
+  const ouvrirLitige = async (d, { motif, details }) => {
+    setDemandes((liste) =>
+      liste.map((x) =>
+        x.id === d.id
+          ? {
+              ...x,
+              litigeStatut: "ouvert",
+              litigeMotif: motif,
+              litigeDetails: details,
+              litigeOuvertPar: "client-demo",
+              litigeOuvertParName: "Awa Ouédraogo",
+              litigeAt: new Date(),
+              updatedAt: new Date(),
+            }
+          : x
+      )
+    );
+    setLitigePour(null);
+    notifier("Litige ouvert (démo). Un responsable va l'examiner.");
+    return true;
   };
 
   const ouvrirDemande = (type) => setSheet({ open: true, type });
@@ -1012,6 +1130,8 @@ export default function DemoApp() {
               }
               onAccepterDevis={(d) => repondreDevis(d, true)}
               onRefuserDevis={(d) => repondreDevis(d, false)}
+              onOuvrirDiscussion={ouvrirDiscussion}
+              onOuvrirLitige={setLitigePour}
               onNew={() => ouvrirDemande("depannage")}
             />
           )}
@@ -1221,6 +1341,22 @@ export default function DemoApp() {
           initialType={sheet.type}
           onSubmit={creerDemande}
           uploadPhoto={async () => PHOTO_DEMO}
+        />
+
+        <DiscussionDemandeSheet
+          demande={discussion}
+          messages={discussion ? messages[discussion.id] || [] : []}
+          profil={client}
+          texte={discussionTexte}
+          onTexte={setDiscussionTexte}
+          onEnvoyer={envoyerMessage}
+          onClose={() => setDiscussion(null)}
+        />
+
+        <OuvrirLitigeSheet
+          demande={litigePour}
+          onClose={() => setLitigePour(null)}
+          onEnvoyer={ouvrirLitige}
         />
       </div>
     </div>

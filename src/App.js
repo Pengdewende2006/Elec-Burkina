@@ -84,6 +84,10 @@ import {
   DemandeSheet,
   DemandesClient,
   InterventionsElectricien,
+  DiscussionDemandeSheet,
+  OuvrirLitigeSheet,
+  DeciderLitigeSheet,
+  LitigeBloc,
 } from "./client/EspaceClient";
 import DashboardPilotage from "./client/Pilotage";
 import {
@@ -260,8 +264,15 @@ export default function App() {
   const [maVerification, setMaVerification] = useState(null);
   const [demandesActives, setDemandesActives] = useState([]);
   const [demandesAssignees, setDemandesAssignees] = useState([]);
+  const [demandesLitiges, setDemandesLitiges] = useState([]);
   const [conversations, setConversations] = useState([]);
   const [nouveauMessageOpen, setNouveauMessageOpen] = useState(false);
+  const [discussionDemande, setDiscussionDemande] = useState(null);
+  const [discussionMessages, setDiscussionMessages] = useState([]);
+  const [discussionTexte, setDiscussionTexte] = useState("");
+  const [discussionEnvoi, setDiscussionEnvoi] = useState(false);
+  const [litigePour, setLitigePour] = useState(null);
+  const [litigeDecisionPour, setLitigeDecisionPour] = useState(null);
   const [visites, setVisites] = useState([]);
   const visiteEnvoyeeRef = useRef(false);
   const fileRef = useRef();
@@ -604,10 +615,15 @@ export default function App() {
     if (!user || !profile?.approved) {
       setDemandesActives([]);
       setDemandesAssignees([]);
+      setDemandesLitiges([]);
       return;
     }
     const base = collection(db, "demandes");
     const role = profile.role;
+    const gestionnaireMissions = (profile.responsable?.taches || []).includes(
+      "Gestion des missions"
+    );
+    if (!gestionnaireMissions) setDemandesLitiges([]);
     let requetes;
     if (role === "admin") {
       requetes = [query(base, orderBy("createdAt", "desc"), limit(150))];
@@ -618,6 +634,21 @@ export default function App() {
         query(base, where("statut", "in", ["ouverte", "acceptee"])),
         query(base, where("assignedTo", "==", user.uid)),
       ];
+      // Les responsables des missions doivent retrouver les litiges même
+      // lorsqu'ils ne sont pas l'électricien attribué.
+      if (gestionnaireMissions) {
+        requetes.push(
+          query(
+            base,
+            where("litigeStatut", "in", [
+              "ouvert",
+              "en_examen",
+              "resolu",
+              "rejete",
+            ])
+          )
+        );
+      }
     }
     const unsubs = requetes.map((q, index) =>
       onSnapshot(
@@ -628,15 +659,17 @@ export default function App() {
             setDemandesActives(data);
           } else if (index === 0) {
             setDemandesActives(data);
-          } else {
+          } else if (index === 1) {
             setDemandesAssignees(data);
+          } else {
+            setDemandesLitiges(data);
           }
         },
         (e) => console.log("demandes:", e.code)
       )
     );
     return () => unsubs.forEach((u) => u());
-  }, [user, profile?.approved, profile?.role]);
+  }, [user, profile?.approved, profile?.role, profile?.responsable]);
 
   useEffect(() => {
     if (!user) {
@@ -690,6 +723,41 @@ export default function App() {
       chatEndRef.current.scrollIntoView({ behavior: "smooth", block: "end" });
     }
   }, [dernierMessageId, chatWith]);
+
+  // Fil de discussion lié à la demande ouverte (devis, intervention, litige).
+  useEffect(() => {
+    if (!user || !discussionDemande?.id) {
+      setDiscussionMessages([]);
+      return;
+    }
+    const q = query(
+      collection(db, "demandes", discussionDemande.id, "messages"),
+      orderBy("createdAt", "asc"),
+      limit(200)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) =>
+        setDiscussionMessages(
+          snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+        ),
+      (e) => console.log("demande messages:", e.code)
+    );
+    return () => unsub();
+  }, [user, discussionDemande?.id]);
+
+  // Tant que la discussion est ouverte, les nouveaux messages sont lus.
+  useEffect(() => {
+    if (!user || !discussionDemande?.id || !discussionMessages.length) return;
+    const courante = demandes.find((d) => d.id === discussionDemande.id);
+    const participe =
+      courante?.clientId === user.uid || courante?.assignedTo === user.uid;
+    if (!participe) return;
+    if (!(courante?.messagesUnread?.[user.uid] > 0)) return;
+    updateDoc(doc(db, "demandes", discussionDemande.id), {
+      [`messagesUnread.${user.uid}`]: 0,
+    }).catch(() => {});
+  }, [user, discussionDemande?.id, discussionMessages.length, demandes]);
 
   const handleLogin = async () => {
     if (!loginData.email || !loginData.password) {
@@ -1647,6 +1715,200 @@ export default function App() {
     openChat(autre);
   };
 
+  /* ---------------- Discussion liée à une demande ---------------- */
+
+  const marquerDiscussionLue = (demande) => {
+    if (!demande?.id || !user) return;
+    const participe =
+      demande.clientId === user.uid || demande.assignedTo === user.uid;
+    if (!participe) return;
+    if (!(demande.messagesUnread?.[user.uid] > 0)) return;
+    updateDoc(doc(db, "demandes", demande.id), {
+      [`messagesUnread.${user.uid}`]: 0,
+    }).catch(() => {});
+  };
+
+  const ouvrirDiscussion = (demande) => {
+    if (!demande?.id) return;
+    setDiscussionTexte("");
+    setDiscussionDemande(demande);
+    setLitigePour(null);
+    marquerDiscussionLue(demande);
+  };
+
+  const fermerDiscussion = () => {
+    setDiscussionDemande(null);
+    setDiscussionMessages([]);
+    setDiscussionTexte("");
+    setDiscussionEnvoi(false);
+  };
+
+  const envoyerMessageDemande = async () => {
+    const demande = discussionDemande;
+    const texte = discussionTexte.trim();
+    if (!demande?.id || !texte || discussionEnvoi || !user) return;
+    const autre =
+      demande.clientId === user.uid ? demande.assignedTo : demande.clientId;
+    const roleMessage =
+      profile.role === "admin"
+        ? "admin"
+        : profile.role === "client"
+          ? "client"
+          : profile.responsable?.taches?.length
+            ? "responsable"
+            : "electricien";
+    setDiscussionEnvoi(true);
+    try {
+      await addDoc(collection(db, "demandes", demande.id, "messages"), {
+        from: user.uid,
+        fromName: profile.name || "Membre",
+        fromRole: roleMessage,
+        text: texte.slice(0, 2000),
+        type: "texte",
+        createdAt: serverTimestamp(),
+      });
+      setDiscussionTexte("");
+
+      // Index sur la demande (compteur, non-lus). Un échec ici ne bloque pas
+      // l'envoi du message, déjà enregistré dans le dossier.
+      try {
+        // On ne touche pas à `updatedAt` : il date la clôture de
+        // l'intervention et donc le délai d'ouverture d'un litige.
+        // Le map contient toujours les deux participants : les règles
+        // exigent leurs deux compteurs. Les valeurs numériques évitent les
+        // conflits entre increments concurrents.
+        if (demande.clientId && demande.assignedTo) {
+          const unread = {
+            [demande.clientId]:
+              demande.messagesUnread?.[demande.clientId] || 0,
+            [demande.assignedTo]:
+              demande.messagesUnread?.[demande.assignedTo] || 0,
+          };
+          unread[user.uid] = 0;
+          if (autre && autre !== user.uid) {
+            unread[autre] = (unread[autre] || 0) + 1;
+          }
+          await updateDoc(doc(db, "demandes", demande.id), {
+            messagesCount: increment(1),
+            messagesLastAt: serverTimestamp(),
+            messagesLastFrom: user.uid,
+            messagesUnread: unread,
+          });
+        }
+      } catch (e) {
+        console.log("index discussion:", e.code);
+      }
+
+      if (autre && autre !== user.uid) {
+        notifyUser({
+          toUid: autre,
+          type: "demande",
+          title: profile.name || "Nouveau message",
+          body: texte.slice(0, 300),
+          data: { demandeId: demande.id, chat: "1" },
+        });
+      }
+    } catch (e) {
+      showNotif("Message non envoyé. Vérifie ta connexion.", "error");
+    } finally {
+      setDiscussionEnvoi(false);
+    }
+  };
+
+  /* ---------------- Litiges ---------------- */
+
+  const ouvrirLitige = async (demande, { motif, details }) => {
+    if (!demande?.id || !user) return false;
+    const texte = String(details || "").trim().slice(0, 1000);
+    try {
+      await updateDoc(doc(db, "demandes", demande.id), {
+        litigeStatut: "ouvert",
+        litigeMotif: motif,
+        litigeDetails: texte,
+        litigeOuvertPar: user.uid,
+        litigeOuvertParName: profile.name || "Membre",
+        litigeAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      setLitigePour(null);
+      showNotif("Litige ouvert. Un responsable va examiner le dossier.");
+
+      const autre =
+        demande.clientId === user.uid ? demande.assignedTo : demande.clientId;
+      if (autre && autre !== user.uid) {
+        notifyUser({
+          toUid: autre,
+          type: "litige",
+          title: "Litige ouvert",
+          body: `${profile.name || "Un membre"} a ouvert un litige sur cette intervention.`,
+          data: { demandeId: demande.id, litige: "1" },
+        });
+      }
+      const responsables = users.filter(
+        (u) =>
+          u.id !== user.uid &&
+          (u.role === "admin" ||
+            (u.responsable?.taches || []).includes("Gestion des missions"))
+      );
+      responsables.forEach((u) =>
+        notifyUser({
+          toUid: u.id,
+          type: "litige",
+          title: "Nouveau litige à instruire",
+          body: `${demande.clientName || "Client"} ↔ ${
+            demande.assignedToName || "Électricien"
+          } · ${motif}`,
+          data: { demandeId: demande.id, litige: "1" },
+        })
+      );
+      return true;
+    } catch (e) {
+      showNotif("Ouverture du litige impossible", "error");
+      return false;
+    }
+  };
+
+  const deciderLitige = async (demande, { statut, decision }) => {
+    if (!demande?.id || !["en_examen", "resolu", "rejete"].includes(statut)) {
+      return false;
+    }
+    const texte = String(decision || "").trim().slice(0, 1000);
+    try {
+      await updateDoc(doc(db, "demandes", demande.id), {
+        litigeStatut: statut,
+        litigeDecision: texte,
+        litigeDecidePar: user.uid,
+        litigeDecideParName: profile.name || "Responsable",
+        litigeDecideAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      setLitigeDecisionPour(null);
+      const libelle =
+        statut === "en_examen"
+          ? "Litige en cours d'examen"
+          : statut === "resolu"
+            ? "Litige résolu"
+            : "Litige rejeté";
+      showNotif(libelle);
+      [demande.clientId, demande.assignedTo].forEach((uid) => {
+        if (!uid || uid === user.uid) return;
+        notifyUser({
+          toUid: uid,
+          type: "litige",
+          title: libelle,
+          body:
+            texte ||
+            "Un responsable a mis à jour le litige lié à cette intervention.",
+          data: { demandeId: demande.id, litige: "1" },
+        });
+      });
+      return true;
+    } catch (e) {
+      showNotif("Mise à jour du litige impossible", "error");
+      return false;
+    }
+  };
+
   // Si un message arrive pendant que la conversation est ouverte, on la
   // marque lue immédiatement (le message apparaît en haut de la liste).
   useEffect(() => {
@@ -1675,6 +1937,33 @@ export default function App() {
     }
     setNotifsOpen(false);
     const route = n.data?.route || n.type;
+
+    // Message ou litige rattaché à une demande précise.
+    if (n.data?.demandeId && (n.data?.chat || n.data?.litige)) {
+      const d = demandes.find((x) => x.id === n.data.demandeId);
+      if (d) {
+        if (n.data?.chat) {
+          ouvrirDiscussion(d);
+          return;
+        }
+        if (profile.role === "admin") {
+          setActiveTab("pilotage");
+          return;
+        }
+        const participe =
+          d.clientId === user.uid || d.assignedTo === user.uid;
+        if (
+          !participe &&
+          (profile.responsable?.taches || []).includes("Gestion des missions")
+        ) {
+          setActiveTab("responsable");
+          return;
+        }
+        ouvrirDiscussion(d);
+        return;
+      }
+    }
+
     if (route === "messages" || n.type === "message") {
       setActiveTab("messages");
       const autre = users.find(u => u.id === n.data?.fromUid);
@@ -1903,6 +2192,7 @@ export default function App() {
         const parId = new Map();
         demandesAssignees.forEach((d) => parId.set(d.id, d));
         demandesActives.forEach((d) => parId.set(d.id, d));
+        demandesLitiges.forEach((d) => parId.set(d.id, d));
         return Array.from(parId.values()).sort((a, b) => {
           const ta = a.createdAt?.seconds || 0;
           const tb = b.createdAt?.seconds || 0;
@@ -1910,6 +2200,50 @@ export default function App() {
         });
       })()
     : demandesActives;
+
+  // Discussion liée à la demande : la feuille suit les mises à jour du
+  // document (litige, clôture…) tant qu'elle reste ouverte.
+  const discussionActive = discussionDemande
+    ? demandes.find((d) => d.id === discussionDemande.id) || discussionDemande
+    : null;
+
+  const discussionModal = discussionActive ? (
+    <DiscussionDemandeSheet
+      demande={discussionActive}
+      messages={discussionMessages}
+      profil={profile}
+      texte={discussionTexte}
+      onTexte={setDiscussionTexte}
+      onEnvoyer={envoyerMessageDemande}
+      envoi={discussionEnvoi}
+      onClose={fermerDiscussion}
+    />
+  ) : null;
+
+  const litigeModal = litigePour ? (
+    <OuvrirLitigeSheet
+      demande={litigePour}
+      onClose={() => setLitigePour(null)}
+      onEnvoyer={ouvrirLitige}
+    />
+  ) : null;
+
+  const litigeDecisionModal = litigeDecisionPour ? (
+    <DeciderLitigeSheet
+      demande={litigeDecisionPour}
+      onClose={() => setLitigeDecisionPour(null)}
+      onEnvoyer={deciderLitige}
+    />
+  ) : null;
+
+  const nonLuesDemandes = demandes.reduce(
+    (total, d) => total + (d.messagesUnread?.[user.uid] || 0),
+    0
+  );
+
+  const litigesActifs = demandes.filter((d) =>
+    ["ouvert", "en_examen"].includes(d.litigeStatut)
+  );
 
   const pendingUsers = users.filter(u => !u.approved && u.role !== "admin");
   const pendingProfiles = users.filter(u => u.pendingProfile);
@@ -1922,7 +2256,8 @@ export default function App() {
   );
   const badgeResponsable =
     (peutModerer ? signalementsNouveaux.length : 0) +
-    (peutValiderProfils ? verificationsEnAttente.length : 0);
+    (peutValiderProfils ? verificationsEnAttente.length : 0) +
+    (peutGererMissions ? litigesActifs.length : 0);
   const villes = Array.from(
     new Set(
       electriciens
@@ -1981,7 +2316,7 @@ export default function App() {
           id: "messages",
           icon: MessageCircle,
           label: "Messages",
-          badge: nonLuesConversations,
+          badge: nonLuesConversations + nonLuesDemandes,
         },
         ...(estResponsable
           ? [
@@ -2007,7 +2342,7 @@ export default function App() {
           id: "messages",
           icon: MessageCircle,
           label: "Messages",
-          badge: nonLuesConversations,
+          badge: nonLuesConversations + nonLuesDemandes,
         },
         ...(estResponsable
           ? [
@@ -2033,6 +2368,9 @@ export default function App() {
       {barreMaj}
       {notification && <Toast n={notification} />}
       {notationModal}
+      {discussionModal}
+      {litigeModal}
+      {litigeDecisionModal}
       {updateModal}
 
       <div
@@ -2776,6 +3114,8 @@ export default function App() {
               onSignaler={ouvrirSignalement}
               onAccepterDevis={(d) => repondreDevis(d, true)}
               onRefuserDevis={(d) => repondreDevis(d, false)}
+              onOuvrirDiscussion={ouvrirDiscussion}
+              onOuvrirLitige={setLitigePour}
               onNew={() => {
                 setDemandeType("depannage");
                 setDemandeOpen(true);
@@ -2796,6 +3136,8 @@ export default function App() {
               onEtape={changerEtape}
               onAjouterPhotos={ajouterPhotosSuivi}
               onRetirerPhoto={retirerPhotoSuivi}
+              onOuvrirDiscussion={ouvrirDiscussion}
+              onOuvrirLitige={setLitigePour}
               uploadPhoto={uploadPhoto}
             />
           )}
@@ -2823,6 +3165,8 @@ export default function App() {
               onRejectProfile={rejectProfileChange}
               onOpenProfile={setViewProfile}
               onMessage={openChat}
+              onOuvrirDiscussion={ouvrirDiscussion}
+              onDeciderLitige={setLitigeDecisionPour}
               ghRelease={ghRelease}
               publishing={publishing}
               changementsNatifs={changementsNatifs}
@@ -6177,6 +6521,8 @@ function EspaceResponsable({
   onRejectProfile,
   onOpenProfile,
   onMessage,
+  onOuvrirDiscussion,
+  onDeciderLitige,
   ghRelease,
   publishing,
   changementsNatifs,
@@ -6187,6 +6533,19 @@ function EspaceResponsable({
   const nouveaux = signalements.filter((s) => s.statut === "nouveau");
   const verifs = verifications.filter((v) => v.statut === "soumise");
   const ouvertes = demandes.filter((d) => d.statut === "ouverte");
+  const litiges = demandes
+    .filter((d) => d.litigeStatut)
+    .sort((a, b) => {
+      const actifA = ["ouvert", "en_examen"].includes(a.litigeStatut) ? 0 : 1;
+      const actifB = ["ouvert", "en_examen"].includes(b.litigeStatut) ? 0 : 1;
+      if (actifA !== actifB) return actifA - actifB;
+      const ta = a.litigeAt?.seconds || 0;
+      const tb = b.litigeAt?.seconds || 0;
+      return tb - ta;
+    });
+  const litigesActifs = litiges.filter((d) =>
+    ["ouvert", "en_examen"].includes(d.litigeStatut)
+  );
   const parVille = {};
   users
     .filter((u) => u.approved)
@@ -6618,6 +6977,67 @@ function EspaceResponsable({
               </Card>
             ))
           )}
+        </>
+      )}
+
+      {peutGererMissions && litiges.length > 0 && (
+        <>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              margin: "18px 0 10px",
+            }}
+          >
+            <span style={{ ...T.overline, color: C.muted }}>
+              Litiges à instruire
+            </span>
+            <Badge tone={litigesActifs.length ? "danger" : "neutral"}>
+              {litigesActifs.length} actif{litigesActifs.length > 1 ? "s" : ""}
+            </Badge>
+          </div>
+          {litiges.map((d) => (
+            <Card key={d.id} style={{ padding: 12, marginBottom: 8 }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  marginBottom: 4,
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ ...T.smallStrong, color: C.text }}>
+                    {d.clientName || "Client"} ↔{" "}
+                    {d.assignedToName || "Électricien"}
+                  </div>
+                  <div style={{ ...T.caption, color: C.faint, marginTop: 2 }}>
+                    {[d.quartier, d.ville].filter(Boolean).join(", ") ||
+                      "Ville non renseignée"}
+                    {d.litigeAt ? ` · ${timeAgo(d.litigeAt)}` : ""}
+                  </div>
+                </div>
+                <Badge tone="neutral">
+                  {d.type === "installation" ? "Installation" : "Dépannage"}
+                </Badge>
+              </div>
+              <LitigeBloc demande={d} onDecider={onDeciderLitige} />
+              {onOuvrirDiscussion && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  full
+                  icon={<MessageCircle size={14} />}
+                  onClick={() => onOuvrirDiscussion(d)}
+                  style={{ marginTop: 8 }}
+                >
+                  Lire la discussion et les preuves
+                </Button>
+              )}
+            </Card>
+          ))}
         </>
       )}
 
