@@ -209,6 +209,26 @@ const OUTILS_RESPONSABLE = {
 /* Application                                                         */
 /* ================================================================== */
 
+/* Lie la largeur d'écran à un booléen (navigation bureau / mobile). */
+function useMediaQuery(query) {
+  const [correspond, setCorrespond] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia(query).matches
+      : false
+  );
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return undefined;
+    }
+    const media = window.matchMedia(query);
+    const surChangement = (e) => setCorrespond(e.matches);
+    setCorrespond(media.matches);
+    media.addEventListener("change", surChangement);
+    return () => media.removeEventListener("change", surChangement);
+  }, [query]);
+  return correspond;
+}
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [profile, setProfile] = useState(null);
@@ -279,6 +299,7 @@ export default function App() {
   const fileRef = useRef();
   const showNotifRef = useRef(null);
   const chatEndRef = useRef(null);
+  const estGrandEcran = useMediaQuery("(min-width: 1024px)");
 
   const showNotif = (msg, type = "success") => {
     setNotification({ msg, type });
@@ -2377,7 +2398,7 @@ export default function App() {
       {updateModal}
 
       <div
-        className="eb-shell"
+        className="eb-shell eb-app-shell"
         style={{
           ...LAYOUT.column,
           display: "flex",
@@ -2386,6 +2407,54 @@ export default function App() {
           background: C.bg,
         }}
       >
+        {/* Barre latérale (ordinateur uniquement, voir styles.css) */}
+        <aside className="eb-sidebar" aria-label="Navigation principale">
+          <div className="eb-sidebar-brand">
+            <Logo size={34} />
+            <Wordmark />
+          </div>
+          <nav className="eb-sidebar-nav">
+            {tabs.map(({ id, icon: Icon, label, badge }) => {
+              const active = activeTab === id && !activeTool;
+              return (
+                <button
+                  key={id}
+                  onClick={() => {
+                    setActiveTab(id);
+                    setChatWith(null);
+                    setActiveTool(null);
+                  }}
+                  className={`eb-btn eb-sidebar-link${active ? " is-active" : ""}`}
+                >
+                  <span className="eb-sidebar-icon">
+                    <Icon size={18} strokeWidth={active ? 2.4 : 1.9} />
+                    {badge > 0 && (
+                      <span className="eb-sidebar-badge">
+                        {badge > 9 ? "9+" : badge}
+                      </span>
+                    )}
+                  </span>
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </nav>
+          <button
+            className="eb-btn eb-sidebar-user"
+            onClick={() => setViewProfile(profile)}
+          >
+            <Avatar name={profile.name} size={36} />
+            <span className="eb-sidebar-user-text">
+              <strong>{profile.name}</strong>
+              <small>
+                {estAdmin
+                  ? "Administrateur"
+                  : profile.responsable?.titre || (estClient ? "Client" : "Électricien")}
+              </small>
+            </span>
+          </button>
+        </aside>
+
         {/* En-tête */}
         {!activeTool && (
         <header
@@ -2405,7 +2474,7 @@ export default function App() {
             paddingTop: "max(12px, env(safe-area-inset-top))",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div className="eb-header-brand" style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <Logo size={34} />
             <Wordmark />
           </div>
@@ -2494,7 +2563,9 @@ export default function App() {
               ? 0
               : activeTab === "messages" && chatWith
                 ? 0
-                : 96,
+                : estGrandEcran
+                  ? 28
+                  : 96,
           }}
         >
           {/* ---------------- Fil ---------------- */}
@@ -2735,7 +2806,8 @@ export default function App() {
                   text="Sois le premier à partager un chantier ou à publier une mission."
                 />
               ) : (
-                posts.map(post => {
+                <div className="eb-responsive-grid">
+                {posts.map(post => {
                   const author = users.find(u => u.id === post.userId);
                   if (!author) return null;
                   return (
@@ -2768,7 +2840,8 @@ export default function App() {
                       }
                     />
                   );
-                })
+                })}
+                </div>
               )}
 
               {posts.length >= feedLimit && (
@@ -2890,7 +2963,8 @@ export default function App() {
                   text="Essaie un autre nom, une autre ville ou une autre spécialité."
                 />
               ) : (
-                members.map(u => (
+                <div className="eb-responsive-grid">
+                {members.map(u => (
                     <Card
                       key={u.id}
                       hover
@@ -2970,7 +3044,8 @@ export default function App() {
                         <ChevronRight size={17} style={{ color: C.faint }} />
                       </div>
                     </Card>
-                  ))
+                  ))}
+                </div>
               )}
             </div>
           )}
@@ -3810,8 +3885,9 @@ export default function App() {
         </main>
 
         {/* Barre d'onglets */}
-        {!activeTool && !(activeTab === "messages" && chatWith) && (
+        {!activeTool && !estGrandEcran && !(activeTab === "messages" && chatWith) && (
         <nav
+          className="eb-bottom-nav"
           style={{
             position: "fixed",
             bottom: 0,
@@ -5981,7 +6057,7 @@ function AuthScreen({
       }}
     >
       <div
-        className="eb-shell"
+        className="eb-shell eb-auth-shell"
         style={{
           ...LAYOUT.column,
           padding: "calc(28px + env(safe-area-inset-top)) 20px 32px",

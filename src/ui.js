@@ -576,6 +576,7 @@ export function Sheet({ open, onClose, children, maxWidth = 460 }) {
   if (!open) return null;
   return (
     <div
+      className="eb-sheet-overlay"
       onClick={onClose}
       style={{
         position: "fixed",
@@ -591,7 +592,7 @@ export function Sheet({ open, onClose, children, maxWidth = 460 }) {
       }}
     >
       <div
-        className="eb-sheet"
+        className="eb-sheet eb-sheet-panel"
         onClick={(e) => e.stopPropagation()}
         style={{
           width: "100%",

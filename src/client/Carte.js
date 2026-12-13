@@ -323,6 +323,7 @@ export default function CarteElectriciens({
   return (
     <div>
       <div
+        className="eb-map-frame"
         style={{
           position: "relative",
           height: hauteur,

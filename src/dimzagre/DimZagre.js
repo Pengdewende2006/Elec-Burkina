@@ -2295,6 +2295,7 @@ export default function DimZagre({ onClose }) {
       {notif && <Toast n={notif} />}
 
       <div
+        className="dz-shell"
         style={{
           width: "100%",
           maxWidth: 540,

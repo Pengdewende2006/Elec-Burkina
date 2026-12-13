@@ -1599,6 +1599,7 @@ export function ClientHome({
         />
       ) : (
         <>
+          <div className="eb-responsive-grid">
           {proches.slice(0, 4).map((e) => (
             <ElectricienCard
               key={e.id || e.uid}
@@ -1608,6 +1609,7 @@ export function ClientHome({
               onMessage={onMessage}
             />
           ))}
+          </div>
           {proches.length > 4 && (
             <Button
               variant="outline"
@@ -2101,7 +2103,8 @@ export function DemandesClient({
           text="Décrivez un dépannage ou une installation : les électriciens disponibles vous répondront."
         />
       ) : (
-        demandes.map((d) => {
+        <div className="eb-responsive-grid">
+        {demandes.map((d) => {
           const electricien = d.assignedTo
             ? {
                 id: d.assignedTo,
@@ -2323,7 +2326,8 @@ export function DemandesClient({
                 )}
             </Card>
           );
-        })
+        })}
+        </div>
       )}
     </div>
   );
@@ -2401,7 +2405,8 @@ export function InterventionsElectricien({
           </span>
         </Card>
       ) : (
-        ouvertes.map((d) => {
+        <div className="eb-responsive-grid">
+        {ouvertes.map((d) => {
           const distance = distanceKm(positionDe(profil), positionDe({ ...d, id: d.id }));
           return (
             <Card key={d.id} style={{ padding: 14, marginBottom: 10 }}>
@@ -2483,7 +2488,8 @@ export function InterventionsElectricien({
               </Button>
             </Card>
           );
-        })
+        })}
+        </div>
       )}
 
       <SectionTitle
@@ -2500,7 +2506,8 @@ export function InterventionsElectricien({
           text="Acceptez une demande pour la retrouver ici."
         />
       ) : (
-        mesInterventions.map((d) => {
+        <div className="eb-responsive-grid">
+        {mesInterventions.map((d) => {
           const etape = d.etape || "acceptee";
           const devisEnAttente = d.devisStatut === "propose";
           const travauxBloques =
@@ -2795,7 +2802,8 @@ export function InterventionsElectricien({
               )}
             </Card>
           );
-        })
+        })}
+        </div>
       )}
       {dossiersClotures.length > 0 && (
         <>
@@ -2805,6 +2813,7 @@ export function InterventionsElectricien({
           >
             Dossiers clôturés
           </SectionTitle>
+          <div className="eb-responsive-grid">
           {dossiersClotures.map((d) => (
             <Card key={d.id} style={{ padding: 13, marginBottom: 9 }}>
               <div
@@ -2844,6 +2853,7 @@ export function InterventionsElectricien({
               )}
             </Card>
           ))}
+          </div>
         </>
       )}
 

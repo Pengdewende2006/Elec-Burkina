@@ -256,6 +256,7 @@ export default function DashboardPilotage({
       </SectionTitle>
 
       <div
+        className="eb-metrics-grid"
         style={{
           display: "grid",
           gridTemplateColumns: "1fr 1fr",
