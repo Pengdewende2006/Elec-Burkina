@@ -809,7 +809,7 @@ export default function App() {
           specialite: "",
           phone: "",
           bio: "",
-          approved: u.email === ADMIN_EMAIL,
+          approved: true,
           role: u.email === ADMIN_EMAIL ? "admin" : "electricien",
           online: true,
           disponible: true,
@@ -850,7 +850,7 @@ export default function App() {
         specialite: estClient ? "" : registerData.specialite || "Électricité générale",
         phone: registerData.phone || "",
         bio: "",
-        approved: estAdmin || estClient,
+        approved: true,
         role: estAdmin ? "admin" : estClient ? "client" : "electricien",
         online: false,
         disponible: true,
@@ -859,7 +859,7 @@ export default function App() {
       showNotif(
         estClient
           ? "Bienvenue ! Votre espace client est prêt."
-          : "Inscription envoyée ! En attente de validation."
+          : "Bienvenue ! Ton compte électricien est actif immédiatement."
       );
     } catch (e) {
       showNotif("Erreur : " + e.message, "error");
@@ -3442,6 +3442,22 @@ export default function App() {
             <DimZagre onClose={() => setActiveTool(null)} />
           )}
 
+          {activeTab === "outils" && activeTool === "dimplan" && (
+            <OutilHTML
+              src="/outils/dimplan/index.html"
+              titre="DimPlan"
+              onClose={() => setActiveTool(null)}
+            />
+          )}
+
+          {activeTab === "outils" && activeTool === "visionelec" && (
+            <OutilHTML
+              src="/outils/visionelec/index.html"
+              titre="VisionElec"
+              onClose={() => setActiveTool(null)}
+            />
+          )}
+
           {/* ---------------- Admin ---------------- */}
           {activeTab === "admin" && profile.role === "admin" && (
             <div className="eb-fade" style={{ padding: "16px 14px 0" }}>
@@ -4076,6 +4092,18 @@ const OUTILS = [
     titre: "Dimensionnement solaire",
     texte: "Panneaux, batteries, régulateur, onduleur et devis imprimable.",
   },
+  {
+    id: "dimplan",
+    icon: FileCheck,
+    titre: "DimPlan",
+    texte: "Dossier d'installation : plan, tableau électrique et fiches imprimables.",
+  },
+  {
+    id: "visionelec",
+    icon: Camera,
+    titre: "VisionElec",
+    texte: "Reconnaissance de plans et électricité 2D/3D (OpenCV, hors ligne).",
+  },
 ];
 
 function OutilsScreen({ onOpenTool }) {
@@ -4145,6 +4173,45 @@ function OutilsScreen({ onOpenTool }) {
           D'autres outils seront ajoutés ici.
         </div>
       </Card>
+    </div>
+  );
+}
+
+/* Outil HTML autonome (DimPlan, VisionElec) affiché dans l'application :
+   page statique servie depuis public/outils/, dans un cadre plein écran. */
+function OutilHTML({ src, titre, onClose }) {
+  return (
+    <div
+      className="eb-fade"
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 60,
+        background: C.bg,
+        display: "flex",
+        flexDirection: "column",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 10,
+          padding: "10px 14px",
+          borderBottom: `1px solid ${C.border}`,
+          background: C.card,
+        }}
+      >
+        <Button variant="ghost" size="sm" icon={<ArrowLeft size={16} />} onClick={onClose}>
+          Retour
+        </Button>
+        <div style={{ ...T.bodyStrong, color: C.text }}>{titre}</div>
+      </div>
+      <iframe
+        src={src}
+        title={titre}
+        style={{ flex: 1, width: "100%", border: 0, background: C.bg }}
+      />
     </div>
   );
 }
@@ -6325,7 +6392,7 @@ function AuthScreen({
               >
                 {estClient
                   ? "Ton espace client est actif immédiatement : tu peux demander un dépannage ou une installation."
-                  : "Ton compte électricien sera visible après validation par un administrateur."}
+                  : "Ton compte électricien est actif immédiatement : tu peux vérifier tes documents depuis ton profil."}
               </p>
             </>
           )}

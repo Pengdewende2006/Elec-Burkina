@@ -88,7 +88,7 @@ service cloud.firestore {
           || (
             request.auth.token.email != 'emailnabonswendepourde@gmail.com'
             && request.resource.data.role in ['electricien', 'client']
-            && request.resource.data.approved == (request.resource.data.role == 'client')
+            && request.resource.data.approved == true
           )
         )
         && request.resource.data.name is string

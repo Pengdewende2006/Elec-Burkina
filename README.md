@@ -12,8 +12,8 @@ Application pour électricien
 - **Espace responsable** : les membres nommés disposent d'un onglet dédié qui
   n'ouvre que les outils correspondant à leurs travaux :
   - *Modération du fil* : file des signalements (traiter / classer sans suite) ;
-  - *Validation des profils* : inscriptions, modifications de profil et
-    dossiers de vérification ;
+  - *Validation des profils* : modifications de profil et
+    dossiers de vérification (les inscriptions sont actives immédiatement) ;
   - *Gestion des missions* : suivi des demandes d'intervention ;
   - *Support aux membres* : annuaire et message direct ;
   - *Animation du réseau* : répartition des membres par ville ;

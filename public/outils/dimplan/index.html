@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>DimPlan — dossier d'installation · ElecBurkina</title>
+  <meta name="description" content="DimPlan : enregistrez le tableau, les circuits, les boîtes et le passage des câbles d'une installation réelle, puis retrouvez le circuit en cas de panne." />
+  <meta name="theme-color" content="#0b1220" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar no-print">
+    <button class="brand" id="retourAccueil" aria-label="Retour à la liste des installations">
+      <span class="brand-mark" aria-hidden="true">⚡</span>
+      Dim<span class="accent">Plan</span>
+    </button>
+    <span class="badge">Prototype</span>
+    <span class="grow"></span>
+    <button class="btn small ghost hidden" id="boutonExport">Exporter</button>
+  </header>
+
+  <main id="app" aria-live="polite"></main>
+
+  <script src="./_parts/model.js"></script>
+  <script src="./_parts/store.js"></script>
+  <script src="./_parts/ui.js"></script>
+  <script src="./_parts/sites.js"></script>
+  <script src="./_parts/tableau.js"></script>
+  <script src="./_parts/plan-render.js"></script>
+  <script src="./_parts/plan-edit.js"></script>
+  <script src="./_parts/circuits.js"></script>
+  <script src="./_parts/panne.js"></script>
+  <script src="./_parts/impression.js"></script>
+  <script src="./_parts/app.js"></script>
+</body>
+</html>

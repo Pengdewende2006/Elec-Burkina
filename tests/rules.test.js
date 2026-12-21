@@ -456,12 +456,12 @@ test("l'administrateur peut approuver un membre", async () => {
   );
 });
 
-test("une inscription crée un profil non approuvé", async () => {
+test("une inscription électricien est approuvée immédiatement, sans validation administrateur", async () => {
   await assertSucceeds(
     setDoc(doc(dbFor("carol", { email: "carol@test.com" }), "users", "carol"), {
       name: "Carol",
       email: "carol@test.com",
-      approved: false,
+      approved: true,
       role: "electricien",
       ville: "Banfora",
       bio: "",
@@ -470,12 +470,12 @@ test("une inscription crée un profil non approuvé", async () => {
   );
 });
 
-test("une inscription qui s'auto-approuve est refusée", async () => {
+test("une inscription électricien non approuvée est refusée", async () => {
   await assertFails(
     setDoc(doc(dbFor("dave", { email: "dave@test.com" }), "users", "dave"), {
       name: "Dave",
       email: "dave@test.com",
-      approved: true,
+      approved: false,
       role: "electricien",
       ville: "Ouaga",
       bio: "",
