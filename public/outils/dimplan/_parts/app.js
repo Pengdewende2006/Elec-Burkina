@@ -103,5 +103,10 @@ document.addEventListener("DOMContentLoaded", () => {
     vueSites();
   });
   $("#boutonExport").addEventListener("click", () => siteCourant && exporterSite(siteCourant));
+  /* VisionElec peut déposer une analyse pendant que DimPlan est ouvert :
+     on rafraîchit l'accueil pour faire apparaître le bandeau d'import. */
+  window.addEventListener("storage", (e) => {
+    if (e.key === CLE_ANALYSE_VISION && !siteCourant) vueSites();
+  });
   vueSites();
 });

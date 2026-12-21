@@ -960,11 +960,13 @@ $("btnExportDimplan").addEventListener("click",function(){
   },[])
  };
  try{
+  /* Passage direct : DimPlan (même origine) reprend cette analyse. */
+  try{localStorage.setItem("visionelec-vers-dimplan",JSON.stringify(donnees))}catch(e2){}
   var blob=new Blob([JSON.stringify(donnees,null,2)],{type:"application/json"});
   var u=URL.createObjectURL(blob),a=document.createElement("a");
   a.href=u;a.download="dimplan-analyse.json";document.body.appendChild(a);a.click();document.body.removeChild(a);
   setTimeout(function(){URL.revokeObjectURL(u)},4000);
-  setMsg("Export DimPlan téléchargé (dimplan-analyse.json).");
+  setMsg("Export DimPlan téléchargé et transmis à DimPlan (dimplan-analyse.json).");
  }catch(e){setMsg("Export DimPlan impossible.",true)}
 });
 
