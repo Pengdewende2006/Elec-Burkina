@@ -3458,6 +3458,14 @@ export default function App() {
             />
           )}
 
+          {activeTab === "outils" && activeTool === "schemelec" && (
+            <OutilHTML
+              src="/outils/schemelec/index.html"
+              titre="SchemElec"
+              onClose={() => setActiveTool(null)}
+            />
+          )}
+
           {/* ---------------- Admin ---------------- */}
           {activeTab === "admin" && profile.role === "admin" && (
             <div className="eb-fade" style={{ padding: "16px 14px 0" }}>
@@ -4103,6 +4111,12 @@ const OUTILS = [
     icon: Camera,
     titre: "VisionElec",
     texte: "Reconnaissance de plans et électricité 2D/3D (OpenCV, hors ligne).",
+  },
+  {
+    id: "schemelec",
+    icon: Zap,
+    titre: "SchemElec",
+    texte: "Schémas de câblage électrique domestique (NF C 15-100), vérification et export.",
   },
 ];
 
